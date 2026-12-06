@@ -11,6 +11,7 @@ export const DEFAULT_PROFILE: UserProfileData = {
   email: '',
   gender: '',
   onboardingCompleted: false,
+  credits: 20,
   streak: 0,
   sessions: 0,
   memories: 0,

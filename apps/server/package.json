@@ -15,7 +15,8 @@
     "google-auth-library": "^11.3.2",
     "jsonwebtoken": "^9.0.3",
     "jwks-rsa": "^4.1.0",
-    "mongoose": "^8.9.5"
+    "mongoose": "^8.9.5",
+    "razorpay": "^2.9.8"
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",

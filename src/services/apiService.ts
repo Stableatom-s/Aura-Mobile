@@ -38,6 +38,21 @@ export const apiService = {
   },
 
   // ─── Authentication & Profile ───
+  async getMe() {
+    const token = await this.getToken();
+    const res = await fetch(`${BASE_URL}/auth/me`, {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to refresh user profile');
+    }
+    return data;
+  },
+
   async authenticateWithGoogle(idToken: string) {
     const res = await fetch(`${BASE_URL}/auth/google`, {
       method: 'POST',
@@ -167,6 +182,62 @@ export const apiService = {
     return data;
   },
 
+  // ─── Credits & Razorpay Payments ───
+  async getCreditPacks() {
+    const token = await this.getToken();
+    const res = await fetch(`${BASE_URL}/payments/packs`, {
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    });
+
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to load credit packs');
+    }
+    return data;
+  },
+
+  async createCreditOrder(packId: string) {
+    const token = await this.getToken();
+    const res = await fetch(`${BASE_URL}/payments/create-order`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ packId }),
+    });
+
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Failed to create payment order');
+    }
+    return data;
+  },
+
+  async verifyCreditPayment(payload: {
+    razorpay_order_id: string;
+    razorpay_payment_id: string;
+    razorpay_signature: string;
+  }) {
+    const token = await this.getToken();
+    const res = await fetch(`${BASE_URL}/payments/verify`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await parseJsonSafe(res);
+    if (!res.ok || !data.success) {
+      throw new Error(data.message || 'Payment verification failed');
+    }
+    return data;
+  },
+
   // ─── Gemini AI Streaming Chat ───
   async streamChatMessage(
     params: {
@@ -174,7 +245,8 @@ export const apiService = {
       moodContext?: string | null;
       conversationHistory?: Array<{ sender: 'user' | 'ai'; text: string }>;
     },
-    onChunk: (chunkText: string) => void
+    onChunk: (chunkText: string) => void,
+    onCreditsUpdate?: (creditsRemaining: number) => void
   ): Promise<void> {
     const token = await this.getToken();
 
@@ -206,11 +278,13 @@ export const apiService = {
               reject(new Error(parsed.error));
               return;
             }
+            if (typeof parsed.creditsRemaining === 'number') {
+              onCreditsUpdate?.(parsed.creditsRemaining);
+            }
             if (parsed.text) {
               onChunk(parsed.text);
             }
           } catch {
-            // Re-buffer incomplete JSON payload if not flushing
             if (!flushAll) {
               sseBuffer = `${rawLine}\n${sseBuffer}`;
             }
@@ -234,9 +308,23 @@ export const apiService = {
 
         if (xhr.status >= 200 && xhr.status < 300) {
           resolve();
-        } else {
-          reject(new Error(`Chat stream failed with status ${xhr.status}`));
+          return;
         }
+
+        let errMessage = `Chat stream failed with status ${xhr.status}`;
+        let errCode: string | undefined;
+        try {
+          const errJson = JSON.parse(xhr.responseText);
+          if (errJson?.message) errMessage = errJson.message;
+          if (errJson?.code) errCode = errJson.code;
+        } catch {
+          // Keep status message
+        }
+
+        const err = new Error(errMessage);
+        (err as any).code = errCode || (xhr.status === 402 ? 'INSUFFICIENT_CREDITS' : undefined);
+        (err as any).status = xhr.status;
+        reject(err);
       };
 
       xhr.onerror = () => {

@@ -60,6 +60,14 @@ export interface UserPreferences {
   hapticFeedback: boolean;
 }
 
+export interface CreditPack {
+  id: string;
+  name: string;
+  credits: number;
+  amountInPaise: number;
+  displayPrice: string;
+}
+
 export interface UserProfileData {
   id?: string;
   name: string;
@@ -69,6 +77,7 @@ export interface UserProfileData {
   dateOfBirth?: DateOfBirth;
   onboardingCompleted?: boolean;
   preferences?: UserPreferences;
+  credits: number;
   streak: number;
   sessions: number;
   memories: number;

@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import { requireAuth, AuthRequest } from '../middleware/auth.js';
+import { User } from '../models/User.js';
 
 const router = Router();
 
@@ -29,12 +30,30 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
     return;
   }
 
+  // Atomically check & deduct 1 credit before opening SSE stream
+  const chargedUser = await User.findOneAndUpdate(
+    { _id: req.userId, credits: { $gte: 1 } },
+    { $inc: { credits: -1 } },
+    { new: true }
+  );
+
+  if (!chargedUser) {
+    res.status(402).json({
+      success: false,
+      code: 'INSUFFICIENT_CREDITS',
+      credits: 0,
+      message: 'You are out of Aura credits. Top up credits to keep chatting.',
+    });
+    return;
+  }
+
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders();
 
   let clientClosed = false;
+  let emittedAnyChunk = false;
   req.on('close', () => {
     clientClosed = true;
   });
@@ -79,6 +98,7 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
           if (clientClosed) break;
           const chunkText = chunk.text;
           if (chunkText) {
+            emittedAnyChunk = true;
             res.write(`data: ${JSON.stringify({ text: chunkText })}\n\n`);
           }
         }
@@ -105,18 +125,25 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
     }
 
     if (!clientClosed) {
+      res.write(`data: ${JSON.stringify({ creditsRemaining: chargedUser.credits })}\n\n`);
       res.write('data: [DONE]\n\n');
       res.end();
     }
   } catch (error: any) {
     console.error('Gemini Stream Error:', error);
+
+    // Refund the 1 credit if Gemini failed before sending any text
+    if (!emittedAnyChunk) {
+      await User.findByIdAndUpdate(req.userId, { $inc: { credits: 1 } }).catch(() => {});
+    }
+
     const friendlyMessage =
       error?.status === 503 || String(error?.message).includes('503')
-        ? 'Aura is experiencing high demand right now. Please try sending your message again in a few seconds.'
-        : 'Unable to reach Aura right now. Please try again.';
+        ? 'Aura is experiencing high demand right now. Your credit was refunded—please try again.'
+        : 'Unable to reach Aura right now. Your credit was refunded—please try again.';
 
     if (!clientClosed) {
-      res.write(`data: ${JSON.stringify({ error: friendlyMessage })}\n\n`);
+      res.write(`data: ${JSON.stringify({ error: friendlyMessage, refunded: !emittedAnyChunk })}\n\n`);
       res.end();
     }
   }

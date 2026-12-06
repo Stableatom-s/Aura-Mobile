@@ -21,9 +21,28 @@ function formatUserResponse(user: IUser) {
     onboardingCompleted: user.onboardingCompleted,
     preferences: user.preferences,
     subscription: user.subscription,
+    credits: user.credits ?? 20,
     streak: user.streak,
   };
 }
+
+// GET /api/auth/me — Refresh current authenticated user profile & credit balance
+router.get('/me', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const user = await User.findById(req.userId);
+    if (!user) {
+      res.status(404).json({ success: false, message: 'User not found' });
+      return;
+    }
+
+    res.json({
+      success: true,
+      user: formatUserResponse(user),
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message || 'Failed to fetch user' });
+  }
+});
 
 // POST /api/auth/google
 router.post('/google', async (req: Request, res: Response): Promise<void> => {

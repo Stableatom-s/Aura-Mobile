@@ -1,113 +1,255 @@
-import React, { useState } from 'react';
-import { StyleSheet, Text, View, ScrollView, TouchableOpacity, Alert } from 'react-native';
-import { Check, Star } from 'lucide-react-native';
+import React, { useState, useEffect } from 'react';
+import {
+  StyleSheet,
+  Text,
+  View,
+  ScrollView,
+  TouchableOpacity,
+  Alert,
+  ActivityIndicator,
+} from 'react-native';
+import { Check, Zap } from 'lucide-react-native';
 import { BackHeader } from '@/components/common/BackHeader';
 import { GradientButton } from '@/components/ui/GradientButton';
 import { useAppTheme } from '@/context/ThemeContext';
+import { apiService } from '@/services/apiService';
+import { CreditPack } from '@/types';
+
+let RazorpayCheckout: any = null;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  RazorpayCheckout = require('react-native-razorpay').default;
+} catch {
+  RazorpayCheckout = null;
+}
 
 interface SubscriptionViewProps {
   onBack: () => void;
-  isPremium: boolean;
-  onSelectPlan?: (tier: 'monthly' | 'yearly') => void;
+  isPremium?: boolean;
+  credits?: number;
+  userEmail?: string;
+  userName?: string;
+  onCreditsUpdated?: (newCredits: number) => void;
 }
 
-const PERKS = [
-  'Unlimited Gemini AI emotional dialogues',
-  'Real-time voice check-in orb audio mode',
-  'Automated multi-prompt daily journal reflections',
-  'Complete 30-day and all-time mood trajectory analytics',
-  'High-bitrate soothing meditation sessions',
+const DEFAULT_PACKS: CreditPack[] = [
+  {
+    id: 'starter_50',
+    name: 'Starter Pack',
+    credits: 50,
+    amountInPaise: 9900,
+    displayPrice: '₹99',
+  },
+  {
+    id: 'plus_150',
+    name: 'Plus Pack',
+    credits: 150,
+    amountInPaise: 24900,
+    displayPrice: '₹249',
+  },
+  {
+    id: 'pro_350',
+    name: 'Pro Pack',
+    credits: 350,
+    amountInPaise: 49900,
+    displayPrice: '₹499',
+  },
 ];
 
-export function SubscriptionView({ onBack, isPremium, onSelectPlan }: SubscriptionViewProps) {
-  const { colors, fonts, accentColor } = useAppTheme();
-  const [selectedTier, setSelectedTier] = useState<'monthly' | 'yearly'>('yearly');
+const PERKS = [
+  '1 credit = 1 thoughtful Gemini AI chat response',
+  'Automatic credit refund if AI fails to respond',
+  'Credits never expire — use them at your own pace',
+  'Instant activation via UPI, Cards, or NetBanking',
+];
 
-  const handleCheckout = () => {
-    if (onSelectPlan) {
-      onSelectPlan(selectedTier);
+export function SubscriptionView({
+  onBack,
+  credits = 20,
+  userEmail = '',
+  userName = '',
+  onCreditsUpdated,
+}: SubscriptionViewProps) {
+  const { colors, fonts, accentColor } = useAppTheme();
+  const [packs, setPacks] = useState<CreditPack[]>(DEFAULT_PACKS);
+  const [selectedPackId, setSelectedPackId] = useState<string>('plus_150');
+  const [balance, setBalance] = useState<number>(credits);
+  const [processing, setProcessing] = useState<boolean>(false);
+
+  useEffect(() => {
+    setBalance(credits);
+  }, [credits]);
+
+  useEffect(() => {
+    let mounted = true;
+    apiService
+      .getCreditPacks()
+      .then((res) => {
+        if (!mounted) return;
+        if (Array.isArray(res?.packs) && res.packs.length > 0) {
+          setPacks(res.packs);
+        }
+        if (typeof res?.credits === 'number') {
+          setBalance(res.credits);
+          onCreditsUpdated?.(res.credits);
+        }
+      })
+      .catch(() => {
+        // Keep cached balance & default packs if offline
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  const selectedPack = packs.find((p) => p.id === selectedPackId) || packs[0];
+
+  const handlePurchaseCredits = async () => {
+    if (processing || !selectedPack) return;
+
+    if (!RazorpayCheckout) {
+      Alert.alert(
+        'Native Build Required',
+        'Razorpay checkout requires the native Android dev build. Run `npx expo prebuild --platform android` and `npx expo run:android`.'
+      );
       return;
     }
-    Alert.alert(
-      'Aura Plus Checkout',
-      `Selected ${selectedTier === 'yearly' ? 'Yearly (₹2,499/yr)' : 'Monthly (₹299/mo)'} plan. Payment gateway integration is next!`
-    );
+
+    try {
+      setProcessing(true);
+
+      // 1. Create Razorpay Order on Express backend
+      const orderData = await apiService.createCreditOrder(selectedPack.id);
+
+      // 2. Open native Razorpay UPI / Card sheet
+      const paymentResult = await RazorpayCheckout.open({
+        description: `${selectedPack.name} (${selectedPack.credits} Aura Credits)`,
+        image: 'https://aura.ai/icon.png',
+        currency: orderData.currency || 'INR',
+        key: orderData.keyId,
+        amount: String(orderData.amount),
+        name: 'Aura',
+        order_id: orderData.orderId,
+        prefill: {
+          email: userEmail || '',
+          name: userName || '',
+        },
+        theme: { color: accentColor },
+      });
+
+      // 3. Verify HMAC signature & credit user balance atomically
+      const verified = await apiService.verifyCreditPayment({
+        razorpay_order_id: paymentResult.razorpay_order_id,
+        razorpay_payment_id: paymentResult.razorpay_payment_id,
+        razorpay_signature: paymentResult.razorpay_signature,
+      });
+
+      const updatedBalance =
+        typeof verified?.credits === 'number'
+          ? verified.credits
+          : balance + selectedPack.credits;
+
+      setBalance(updatedBalance);
+      onCreditsUpdated?.(updatedBalance);
+
+      Alert.alert(
+        'Credits Added!',
+        `+${selectedPack.credits} credits added to your account. New balance: ${updatedBalance} credits.`
+      );
+    } catch (err: any) {
+      const description = err?.description || err?.message || '';
+      const isCancelled =
+        err?.code === 2 ||
+        String(description).toLowerCase().includes('cancel');
+
+      if (!isCancelled) {
+        Alert.alert(
+          'Payment Incomplete',
+          description || 'Unable to complete payment. No amount was deducted.'
+        );
+      }
+    } finally {
+      setProcessing(false);
+    }
   };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <BackHeader title="Aura Plus" onBack={onBack} />
+      <BackHeader title="Aura Credits" onBack={onBack} />
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 40 }}>
+        {/* Current Balance Hero */}
         <View style={styles.badgeHeader}>
-          <View style={styles.starCircle}>
-            <Star size={24} color="#FBBF24" fill="#FBBF24" />
+          <View style={[styles.boltCircle, { backgroundColor: `${accentColor}22` }]}>
+            <Zap size={26} color={accentColor} fill={accentColor} />
           </View>
-          <Text style={[styles.planTitle, { fontSize: fonts.header, color: colors.textPrimary }]}>
-            Aura Plus
+          <Text style={[styles.balanceLabel, { fontSize: fonts.caption, color: colors.textMuted }]}>
+            AVAILABLE BALANCE
           </Text>
-          <Text style={[styles.priceTag, { color: accentColor }]}>
-            {selectedTier === 'yearly' ? '₹2,499' : '₹299'}{' '}
-            <Text style={[styles.period, { fontSize: fonts.body, color: colors.textMuted }]}>
-              {selectedTier === 'yearly' ? '/ year' : '/ month'}
+          <Text style={[styles.balanceValue, { color: colors.textPrimary }]}>
+            {balance}{' '}
+            <Text style={[styles.balanceUnit, { fontSize: fonts.subheading, color: colors.textSecondary }]}>
+              credits
             </Text>
           </Text>
           <Text style={[styles.subtext, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-            Cancel or adjust your membership anytime.
+            Top up anytime — no recurring subscriptions.
           </Text>
         </View>
 
-        {/* Billing Cycle Selector */}
-        {!isPremium && (
-          <View style={styles.tierRow}>
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => setSelectedTier('monthly')}
-              style={[
-                styles.tierCard,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: selectedTier === 'monthly' ? accentColor : colors.border,
-                  borderWidth: selectedTier === 'monthly' ? 1.5 : 1,
-                },
-              ]}
-            >
-              <Text style={[styles.tierTitle, { color: colors.textPrimary, fontSize: fonts.body }]}>
-                Monthly
-              </Text>
-              <Text style={[styles.tierPrice, { color: accentColor, fontSize: fonts.subheading }]}>
-                ₹299/mo
-              </Text>
-            </TouchableOpacity>
+        {/* Credit Pack Selector */}
+        <View style={styles.packStack}>
+          {packs.map((pack) => {
+            const isSelected = pack.id === selectedPackId;
+            const isPopular = pack.id === 'plus_150';
+            const perCredit = (pack.amountInPaise / 100 / pack.credits).toFixed(2);
 
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={() => setSelectedTier('yearly')}
-              style={[
-                styles.tierCard,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: selectedTier === 'yearly' ? accentColor : colors.border,
-                  borderWidth: selectedTier === 'yearly' ? 1.5 : 1,
-                },
-              ]}
-            >
-              <View style={[styles.saveBadge, { backgroundColor: `${accentColor}22` }]}>
-                <Text style={[styles.saveBadgeText, { color: accentColor }]}>SAVE 30%</Text>
-              </View>
-              <Text style={[styles.tierTitle, { color: colors.textPrimary, fontSize: fonts.body }]}>
-                Yearly
-              </Text>
-              <Text style={[styles.tierPrice, { color: accentColor, fontSize: fonts.subheading }]}>
-                ₹2,499/yr
-              </Text>
-            </TouchableOpacity>
-          </View>
-        )}
+            return (
+              <TouchableOpacity
+                key={pack.id}
+                activeOpacity={0.8}
+                onPress={() => setSelectedPackId(pack.id)}
+                style={[
+                  styles.packCard,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: isSelected ? accentColor : colors.border,
+                    borderWidth: isSelected ? 1.5 : 1,
+                  },
+                  isSelected && { backgroundColor: `${accentColor}12` },
+                ]}
+              >
+                <View style={styles.packLeft}>
+                  <View style={styles.packTitleRow}>
+                    <Text style={[styles.packName, { color: colors.textPrimary, fontSize: fonts.body }]}>
+                      {pack.name}
+                    </Text>
+                    {isPopular && (
+                      <View style={[styles.badgePill, { backgroundColor: `${accentColor}26` }]}>
+                        <Text style={[styles.badgeText, { color: accentColor }]}>POPULAR</Text>
+                      </View>
+                    )}
+                  </View>
+                  <Text style={[styles.packCredits, { color: accentColor, fontSize: fonts.subheading }]}>
+                    {pack.credits} Credits{' '}
+                    <Text style={[styles.perCredit, { color: colors.textMuted, fontSize: fonts.caption }]}>
+                      (₹{perCredit}/msg)
+                    </Text>
+                  </Text>
+                </View>
 
+                <Text style={[styles.packPrice, { color: colors.textPrimary, fontSize: fonts.subheading }]}>
+                  {pack.displayPrice}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {/* Perks */}
         <View style={[styles.perksCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <Text style={[styles.perksHeader, { fontSize: fonts.caption, color: colors.textMuted }]}>
-            WHAT'S INCLUDED
+            HOW CREDITS WORK
           </Text>
           {PERKS.map((p, idx) => (
             <View key={idx} style={styles.perkRow}>
@@ -121,10 +263,19 @@ export function SubscriptionView({ onBack, isPremium, onSelectPlan }: Subscripti
           ))}
         </View>
 
-        <GradientButton
-          title={isPremium ? 'Active Aura Plus Member' : 'Continue to Upgrade'}
-          onPress={handleCheckout}
-        />
+        {processing ? (
+          <View style={styles.loadingBtn}>
+            <ActivityIndicator size="small" color={accentColor} />
+            <Text style={[styles.loadingText, { color: colors.textSecondary, fontSize: fonts.body }]}>
+              Opening Razorpay Checkout...
+            </Text>
+          </View>
+        ) : (
+          <GradientButton
+            title={`Buy ${selectedPack.credits} Credits for ${selectedPack.displayPrice}`}
+            onPress={handlePurchaseCredits}
+          />
+        )}
       </ScrollView>
     </View>
   );
@@ -132,37 +283,35 @@ export function SubscriptionView({ onBack, isPremium, onSelectPlan }: Subscripti
 
 const styles = StyleSheet.create({
   container: { flex: 1, paddingHorizontal: 20, paddingTop: 10 },
-  badgeHeader: { alignItems: 'center', marginVertical: 20 },
-  starCircle: {
+  badgeHeader: { alignItems: 'center', marginVertical: 18 },
+  boltCircle: {
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: 'rgba(251,191,36,0.15)',
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 12,
+    marginBottom: 10,
   },
-  planTitle: { fontWeight: '800' },
-  priceTag: { fontSize: 32, fontWeight: '900', marginTop: 4 },
-  period: { fontWeight: '500' },
+  balanceLabel: { fontWeight: '700', letterSpacing: 1.4 },
+  balanceValue: { fontSize: 36, fontWeight: '900', marginTop: 2 },
+  balanceUnit: { fontWeight: '600' },
   subtext: { marginTop: 4 },
-  tierRow: { flexDirection: 'row', gap: 12, marginBottom: 18 },
-  tierCard: {
-    flex: 1,
+  packStack: { gap: 12, marginBottom: 20 },
+  packCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     borderRadius: 18,
     padding: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
-  saveBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-    marginBottom: 6,
-  },
-  saveBadgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.6 },
-  tierTitle: { fontWeight: '700', marginBottom: 4 },
-  tierPrice: { fontWeight: '800' },
+  packLeft: { flex: 1 },
+  packTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 4 },
+  packName: { fontWeight: '700' },
+  badgePill: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8 },
+  badgeText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.6 },
+  packCredits: { fontWeight: '800' },
+  perCredit: { fontWeight: '500' },
+  packPrice: { fontWeight: '900', marginLeft: 12 },
   perksCard: {
     borderRadius: 20,
     padding: 20,
@@ -179,4 +328,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   perkText: { flex: 1, lineHeight: 18 },
+  loadingBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 16,
+  },
+  loadingText: { fontWeight: '600' },
 });

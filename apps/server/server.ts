@@ -7,6 +7,7 @@ import authRoutes from './src/routes/authRoutes.js';
 import adminRoutes from './src/routes/adminRoutes.js';
 import chatRoutes from './src/routes/chatRoutes.js';
 import journalRoutes from './src/routes/journalRoutes.js';
+import paymentRoutes from './src/routes/paymentRoutes.js';
 
 dotenv.config();
 
@@ -14,8 +15,9 @@ const app = express();
 const PORT = Number(process.env.PORT) || 5001;
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/aura_db';
 
-// Global Middlewares
+// Global Middlewares (keep raw body parser for Razorpay webhook ahead of express.json)
 app.use(cors());
+app.use('/api/payments/webhook', express.raw({ type: 'application/json' }));
 app.use(express.json());
 
 // Health Check
@@ -27,6 +29,7 @@ app.get('/health', (_req, res) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/journal', journalRoutes);
+app.use('/api/payments', paymentRoutes);
 app.use('/api/admin', adminRoutes);
 
 // Test Routes (Database verification - disabled in production)

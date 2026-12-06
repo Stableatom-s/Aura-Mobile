@@ -38,6 +38,7 @@ import { VoiceModalView } from "@/screens/modals/VoiceModalView";
 
 function MainNavigator() {
   const [phase, setPhase] = useState<ScreenState>("splash");
+  const [subscriptionReturnPhase, setSubscriptionReturnPhase] = useState<ScreenState>("profile");
   const [selectedEmotion, setSelectedEmotion] = useState<string | null>("Happy");
   const [showVoiceModal, setShowVoiceModal] = useState<boolean>(false);
   const [userId, setUserId] = useState<string | null>(null);
@@ -50,6 +51,39 @@ function MainNavigator() {
       if (storedProfile?.id) {
         setUserId(storedProfile.id);
         setProfile(storedProfile);
+
+        // Refresh latest credit balance & profile from MongoDB in the background
+        const token = await apiService.getToken();
+        if (token) {
+          apiService
+            .getMe()
+            .then((res) => {
+              if (res?.user) {
+                const synced: UserProfileData = {
+                  ...storedProfile,
+                  name: res.user.fullName || storedProfile.name,
+                  email: res.user.email || storedProfile.email,
+                  gender: res.user.gender || storedProfile.gender,
+                  avatarUrl: res.user.avatarUrl || storedProfile.avatarUrl,
+                  dateOfBirth: res.user.dateOfBirth || storedProfile.dateOfBirth,
+                  onboardingCompleted:
+                    res.user.onboardingCompleted ?? storedProfile.onboardingCompleted,
+                  preferences: res.user.preferences || storedProfile.preferences,
+                  credits:
+                    typeof res.user.credits === "number"
+                      ? res.user.credits
+                      : storedProfile.credits,
+                  streak: res.user.streak ?? storedProfile.streak,
+                  isPremium: res.user.subscription?.isPro ?? storedProfile.isPremium,
+                };
+                setProfile(synced);
+                StorageService.saveProfile(synced);
+              }
+            })
+            .catch(() => {
+              // Keep cached profile if offline
+            });
+        }
       }
 
       const storedJournals = await StorageService.getJournals();
@@ -64,6 +98,14 @@ function MainNavigator() {
   useEffect(() => {
     loadData();
   }, []);
+
+  const handleCreditsChange = (newCredits: number) => {
+    setProfile((prev) => {
+      const next: UserProfileData = { ...prev, credits: newCredits };
+      StorageService.saveProfile(next);
+      return next;
+    });
+  };
 
   // 1. Google/Apple Auth Done -> route to home if onboarding already completed, otherwise name-setup
   const handleAuthSuccess = (userData: any, _isNewUser: boolean) => {
@@ -84,6 +126,7 @@ function MainNavigator() {
       dateOfBirth: userData?.dateOfBirth || profile.dateOfBirth,
       onboardingCompleted: isComplete,
       preferences: userData?.preferences || profile.preferences,
+      credits: typeof userData?.credits === "number" ? userData.credits : profile.credits ?? 20,
       streak: userData?.streak ?? profile.streak,
       isPremium: userData?.subscription?.isPro ?? profile.isPremium,
     };
@@ -131,6 +174,13 @@ function MainNavigator() {
     }
 
     setPhase("home");
+  };
+
+  const handleNavigate = (screen: ScreenState) => {
+    if (screen === "subscription") {
+      setSubscriptionReturnPhase("profile");
+    }
+    setPhase(screen);
   };
 
   const isMainTab = [
@@ -188,23 +238,33 @@ function MainNavigator() {
                 if (screen === "notifications") {
                   setPhase("notification-inbox" as ScreenState);
                 } else {
-                  setPhase(screen as ScreenState);
+                  handleNavigate(screen as ScreenState);
                 }
               }}
             />
           )}
-          {phase === "chat" && <ChatView userMood={selectedEmotion} />}
+          {phase === "chat" && (
+            <ChatView
+              userMood={selectedEmotion}
+              credits={profile.credits}
+              onCreditsChange={handleCreditsChange}
+              onOpenTopUp={() => {
+                setSubscriptionReturnPhase("chat");
+                setPhase("subscription");
+              }}
+            />
+          )}
           {phase === "journal" && (
             <JournalView journals={journals} onRefreshJournals={loadData} />
           )}
           {phase === "insights" && <InsightsView />}
           {phase === "profile" && (
-            <ProfileView profile={profile} onNavigate={setPhase} />
+            <ProfileView profile={profile} onNavigate={handleNavigate} />
           )}
           {phase === "voice" && (
             <VoiceCallView
               onBack={() => setPhase("home")}
-              onNavigate={setPhase}
+              onNavigate={handleNavigate}
               detectedMood={`${selectedEmotion || "Calm"} detected`}
             />
           )}
@@ -236,13 +296,17 @@ function MainNavigator() {
           )}
           {phase === "subscription" && (
             <SubscriptionView
-              onBack={() => setPhase("profile")}
+              onBack={() => setPhase(subscriptionReturnPhase)}
               isPremium={profile.isPremium}
+              credits={profile.credits}
+              userEmail={profile.email}
+              userName={profile.name}
+              onCreditsUpdated={handleCreditsChange}
             />
           )}
           {phase === "help" && <HelpView onBack={() => setPhase("profile")} />}
           {phase === "about" && (
-            <AboutView onBack={() => setPhase("profile")} onNavigate={setPhase} />
+            <AboutView onBack={() => setPhase("profile")} onNavigate={handleNavigate} />
           )}
           {phase === "terms" && <TermsView onBack={() => setPhase("profile")} />}
         </ScreenTransition>
@@ -253,7 +317,7 @@ function MainNavigator() {
       )}
 
       {isMainTab && (
-        <BottomNavDock activeScreen={phase} onNavigate={setPhase} />
+        <BottomNavDock activeScreen={phase} onNavigate={handleNavigate} />
       )}
     </SafeAreaView>
   );
