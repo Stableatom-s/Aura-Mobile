@@ -96,4 +96,31 @@ if (!process.env.VERCEL) {
     });
 }
 
+// Public Home, Privacy Policy & Terms pages for Google OAuth Branding
+app.get('/', (_req, res) => {
+  res.type('html').send(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Aura — Emotional Wellness Companion</title>
+<style>body{font-family:system-ui,sans-serif;max-width:680px;margin:48px auto;padding:0 20px;line-height:1.6;color:#111}</style></head>
+<body><h1>Aura</h1><p>Aura is an AI-powered emotional wellness and daily reflection companion.</p>
+<p><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms of Service</a></p></body></html>`);
+});
+
+app.get('/privacy', (_req, res) => {
+  res.type('html').send(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Privacy Policy — Aura</title>
+<style>body{font-family:system-ui,sans-serif;max-width:680px;margin:48px auto;padding:0 20px;line-height:1.6;color:#111}</style></head>
+<body><h1>Privacy Policy</h1><p>Effective Date: December 2026</p>
+<p>Aura collects your email address, display name, profile photo, mood selections, and journal entries solely to authenticate your account, personalize AI wellness conversations, and sync your data across devices.</p>
+<p>We do not sell your personal data. You can export or permanently delete your account data anytime from the Aura app under Profile → Privacy &amp; Data.</p></body></html>`);
+});
+
+app.get('/terms', (_req, res) => {
+  res.type('html').send(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Terms of Service — Aura</title>
+<style>body{font-family:system-ui,sans-serif;max-width:680px;margin:48px auto;padding:0 20px;line-height:1.6;color:#111}</style></head>
+<body><h1>Terms of Service</h1><p>Effective Date: December 2026</p>
+<p>Aura provides AI-assisted emotional reflection and mindfulness tools for general wellness purposes and is not a substitute for professional medical or mental health care.</p>
+<p>Chat credits purchased in the app are non-transferable and are automatically refunded if an AI response fails to generate.</p></body></html>`);
+});
+
 export default app;
