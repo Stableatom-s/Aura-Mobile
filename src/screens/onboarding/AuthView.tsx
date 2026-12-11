@@ -33,6 +33,9 @@ const GOOGLE_WEB_CLIENT_ID = '18916702954-3ln48501s3gmtan795dld03rt2hgprs3.apps.
 const GOOGLE_ANDROID_CLIENT_ID = '18916702954-mo18racbn5r6g8dmr9ne6kap30m81rro.apps.googleusercontent.com';
 const GOOGLE_IOS_CLIENT_ID = '18916702954-edmldikk8idhi86e3m0troht8hmpcdj9.apps.googleusercontent.com';
 
+// Replace with the exact Terms/Privacy URL you configured in Google Cloud Branding
+const TERMS_AND_PRIVACY_URL = 'https://ajinkyaveer1.github.io/aura-legal/terms.html';
+
 interface AuthViewProps {
   onSuccess: (userData: any, isNewUser: boolean) => void;
   onGuestContinue?: () => void;
@@ -185,8 +188,8 @@ export function AuthView({ onSuccess }: AuthViewProps) {
   const [loadingProvider, setLoadingProvider] = useState<'google' | 'apple' | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Let expo-auth-session automatically use com.googleusercontent.apps.<ID>:/oauthredirect on Android/iOS
-  const [request, response, promptAsync] = Google.useIdTokenAuthRequest({
+  // Use PKCE authorization code flow (useAuthRequest) so Android does not send response_type=id_token
+  const [request, response, promptAsync] = Google.useAuthRequest({
     webClientId: GOOGLE_WEB_CLIENT_ID,
     androidClientId: GOOGLE_ANDROID_CLIENT_ID,
     iosClientId: GOOGLE_IOS_CLIENT_ID,
@@ -198,14 +201,14 @@ export function AuthView({ onSuccess }: AuthViewProps) {
 
     if (response.type === 'success') {
       const idToken =
-        response.params?.id_token ||
-        (response as any).authentication?.idToken;
+        response.authentication?.idToken ||
+        response.params?.id_token;
 
       if (idToken) {
         handleGoogleServerAuth(idToken);
       } else {
         setLoadingProvider(null);
-        setErrorMessage('Google authentication succeeded but returned no id_token.');
+        setErrorMessage('Google sign-in completed, but no ID token was returned.');
       }
     } else if (response.type === 'error') {
       setLoadingProvider(null);
@@ -369,7 +372,7 @@ export function AuthView({ onSuccess }: AuthViewProps) {
             By continuing, you agree to our{' '}
             <Text
               style={[styles.termsLink, { color: accentColor }]}
-              onPress={() => Linking.openURL('https://aura.ai/terms')}
+              onPress={() => Linking.openURL(TERMS_AND_PRIVACY_URL)}
             >
               Terms & Privacy Policy
             </Text>
