@@ -2,19 +2,20 @@
   "name": "server",
   "version": "1.0.0",
   "type": "module",
- "scripts": {
-  "dev": "tsx watch server.ts",
-  "build": "node ./node_modules/typescript/bin/tsc",
-  "start": "node dist/server.js"
-},
+  "main": "dist/server.js",
+  "scripts": {
+    "dev": "tsx watch server.ts",
+    "build": "node ./node_modules/typescript/bin/tsc",
+    "start": "node dist/server.js"
+  },
   "dependencies": {
     "@google/genai": "^3.2.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "google-auth-library": "^11.3.2",
+    "jose": "^6.3.1",
     "jsonwebtoken": "^9.0.3",
-    "jwks-rsa": "^4.1.0",
     "mongoose": "^8.9.5",
     "razorpay": "^2.9.8"
   },

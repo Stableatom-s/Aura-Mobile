@@ -1,14 +1,8 @@
 import { OAuth2Client } from 'google-auth-library';
 import jwt from 'jsonwebtoken';
-import jwksClient from 'jwks-rsa';
 
 const googleClient = new OAuth2Client();
-
-const appleJwks = jwksClient({
-  jwksUri: 'https://appleid.apple.com/auth/keys',
-  cache: true,
-  rateLimit: true,
-});
+let cachedAppleJwks: ReturnType<Awaited<typeof import('jose')>['createRemoteJWKSet']> | null = null;
 
 export interface VerifiedOAuthUser {
   oauthId: string;
@@ -41,24 +35,25 @@ export async function verifyGoogleToken(idToken: string): Promise<VerifiedOAuthU
   };
 }
 
-// 2. Verify Apple Identity Token
+// 2. Verify Apple Identity Token (dynamic ESM import for Vercel Node.js compatibility)
 export async function verifyAppleToken(
   identityToken: string,
   userMetadata?: { name?: { firstName?: string; lastName?: string } }
 ): Promise<VerifiedOAuthUser> {
-  const decodedHeader = jwt.decode(identityToken, { complete: true });
-  if (!decodedHeader || !decodedHeader.header.kid) {
-    throw new Error('Malformed Apple identity token');
+  const { createRemoteJWKSet, jwtVerify } = await import('jose');
+
+  if (!cachedAppleJwks) {
+    cachedAppleJwks = createRemoteJWKSet(new URL('https://appleid.apple.com/auth/keys'));
   }
 
-  const key = await appleJwks.getSigningKey(decodedHeader.header.kid);
-  const publicKey = key.getPublicKey();
-
-  const payload = jwt.verify(identityToken, publicKey, {
-    algorithms: ['RS256'],
+  const { payload } = await jwtVerify(identityToken, cachedAppleJwks, {
     issuer: 'https://appleid.apple.com',
-    audience: process.env.APPLE_BUNDLE_ID,
-  }) as { sub: string; email?: string };
+    ...(process.env.APPLE_BUNDLE_ID ? { audience: process.env.APPLE_BUNDLE_ID } : {}),
+  });
+
+  if (!payload.sub) {
+    throw new Error('Malformed Apple identity token');
+  }
 
   const fullName = userMetadata?.name
     ? [userMetadata.name.firstName, userMetadata.name.lastName].filter(Boolean).join(' ')
@@ -66,7 +61,10 @@ export async function verifyAppleToken(
 
   return {
     oauthId: payload.sub,
-    email: payload.email || `${payload.sub}@privaterelay.appleid.com`,
+    email:
+      typeof payload.email === 'string'
+        ? payload.email
+        : `${payload.sub}@privaterelay.appleid.com`,
     fullName: fullName || 'Aura Member',
   };
 }
