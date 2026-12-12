@@ -2,6 +2,9 @@ import React from 'react';
 import { View, StyleSheet, Platform } from 'react-native';
 import { Slot } from 'expo-router';
 import { ThemeProvider, useAppTheme } from '../context/ThemeContext';
+import * as WebBrowser from 'expo-web-browser';
+
+WebBrowser.maybeCompleteAuthSession();
 
 function RootContainer() {
   const { colors } = useAppTheme();

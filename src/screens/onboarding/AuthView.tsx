@@ -189,12 +189,20 @@ export function AuthView({ onSuccess }: AuthViewProps) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   // Use PKCE authorization code flow (useAuthRequest) so Android does not send response_type=id_token
-  const [request, response, promptAsync] = Google.useAuthRequest({
-    webClientId: GOOGLE_WEB_CLIENT_ID,
-    androidClientId: GOOGLE_ANDROID_CLIENT_ID,
-    iosClientId: GOOGLE_IOS_CLIENT_ID,
-    ...(Platform.OS === 'web' ? { redirectUri: makeRedirectUri() } : {}),
-  });
+  const ANDROID_REDIRECT_URI =
+  'com.googleusercontent.apps.18916702954-mo18racbn5r6g8dmr9ne6kap30m81rro:/oauthredirect';
+
+const [request, response, promptAsync] = Google.useAuthRequest({
+  webClientId: GOOGLE_WEB_CLIENT_ID,
+  androidClientId: GOOGLE_ANDROID_CLIENT_ID,
+  iosClientId: GOOGLE_IOS_CLIENT_ID,
+  redirectUri:
+    Platform.OS === 'android'
+      ? ANDROID_REDIRECT_URI
+      : Platform.OS === 'web'
+        ? makeRedirectUri()
+        : undefined,
+});
 
   useEffect(() => {
     if (!response) return;
