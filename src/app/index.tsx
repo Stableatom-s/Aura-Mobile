@@ -136,12 +136,13 @@ function MainNavigator() {
     if (dbId) setUserId(dbId);
 
     const isComplete = hasCompletedOnboarding(userData);
+    const resolvedName = userData?.fullName || profileRef.current.name;
 
     const updated: UserProfileData = {
       ...profileRef.current,
       id: dbId || profileRef.current.id,
       email: userData?.email || profileRef.current.email,
-      name: userData?.fullName || profileRef.current.name,
+      name: resolvedName,
       gender: userData?.gender || profileRef.current.gender,
       avatarUrl: userData?.avatarUrl || profileRef.current.avatarUrl,
       dateOfBirth: userData?.dateOfBirth || profileRef.current.dateOfBirth,
@@ -156,6 +157,8 @@ function MainNavigator() {
     };
     updateProfileState(updated);
     StorageService.saveProfile(updated);
+
+    apiService.logActivity("login", `${resolvedName || "Aura Member"} signed in`);
 
     setPhase(isComplete ? "home" : "name-setup");
   };
@@ -203,9 +206,27 @@ function MainNavigator() {
     setPhase("home");
   };
 
+  // Emit mood check-in events to the live web console feed
+  const handleSelectEmotion = (emotion: string | null) => {
+    setSelectedEmotion(emotion);
+    if (emotion) {
+      apiService.logActivity("mood", `Selected mood: ${emotion}`, { mood: emotion });
+    }
+  };
+
+  // Emit live voice & meditation session events when navigating
   const handleNavigate = (screen: ScreenState) => {
     if (screen === "subscription") {
       setSubscriptionReturnPhase("profile");
+    }
+    if (screen === "voice" && phase !== "voice") {
+      apiService.logActivity("voice", "Started a live voice assistant session", {
+        mood: selectedEmotion || "Calm",
+      });
+    } else if (screen === "meditate" && phase !== "meditate") {
+      apiService.logActivity("meditate", "Started a guided meditation session", {
+        mood: selectedEmotion || "Calm",
+      });
     }
     setPhase(screen);
   };
@@ -268,7 +289,7 @@ function MainNavigator() {
             <HomeView
               userName={profile.name}
               selectedEmotion={selectedEmotion}
-              onSelectEmotion={setSelectedEmotion}
+              onSelectEmotion={handleSelectEmotion}
               streak={profile.streak}
               onNavigate={(screen) => {
                 if (screen === "notifications") {

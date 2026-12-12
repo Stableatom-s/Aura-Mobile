@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Platform } from 'react-native';
 
-// Set EXPO_PUBLIC_API_URL in root .env (e.g. http://192.168.1.15:5001/api) for physical devices
+// Set EXPO_PUBLIC_API_URL in root .env (e.g. https://aura-mobile-pi.vercel.app/api) for physical devices
 const DEV_LAN_IP = '192.168.1.100';
 const USE_PHYSICAL_DEVICE = true;
 
@@ -14,6 +14,8 @@ const FALLBACK_BASE_URL = Platform.select({
 export const BASE_URL = (process.env.EXPO_PUBLIC_API_URL || FALLBACK_BASE_URL!).replace(/\/$/, '');
 
 const TOKEN_KEY = '@aura_session_token';
+
+export type ActivityEventType = 'login' | 'mood' | 'chat' | 'voice' | 'journal' | 'meditate';
 
 async function parseJsonSafe(res: Response): Promise<any> {
   const text = await res.text();
@@ -35,6 +37,29 @@ export const apiService = {
 
   async clearToken(): Promise<void> {
     await AsyncStorage.removeItem(TOKEN_KEY);
+  },
+
+  // ─── Live Activity Telemetry (Web Console Feed) ───
+  async logActivity(
+    type: ActivityEventType,
+    summary: string,
+    metadata?: Record<string, any>
+  ): Promise<void> {
+    try {
+      const token = await this.getToken();
+      if (!token) return;
+
+      await fetch(`${BASE_URL}/activity`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ type, summary, metadata }),
+      });
+    } catch {
+      // Non-blocking telemetry: ignore network failures so UI interaction is never interrupted
+    }
   },
 
   // ─── Authentication & Profile ───
@@ -163,6 +188,11 @@ export const apiService = {
     if (!res.ok || !resData.success) {
       throw new Error(resData.message || 'Failed to save journal entry');
     }
+
+    this.logActivity('journal', `Saved journal entry (${data.emotion})`, {
+      emotion: data.emotion,
+    });
+
     return resData;
   },
 

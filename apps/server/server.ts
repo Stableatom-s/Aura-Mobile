@@ -8,6 +8,8 @@ import adminRoutes from './src/routes/adminRoutes.js';
 import chatRoutes from './src/routes/chatRoutes.js';
 import journalRoutes from './src/routes/journalRoutes.js';
 import paymentRoutes from './src/routes/paymentRoutes.js';
+import activityRoutes from './src/routes/activityRoutes.js';
+
 
 dotenv.config();
 
@@ -58,6 +60,9 @@ app.use('/api/chat', chatRoutes);
 app.use('/api/journal', journalRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/auth', authRoutes);
+app.use('/api/chat', chatRoutes);
+app.use('/api/activity', activityRoutes);
 
 // Test Routes (disabled in production)
 if (process.env.NODE_ENV !== 'production') {
