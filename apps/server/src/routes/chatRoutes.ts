@@ -4,6 +4,8 @@ import { requireAuth, AuthRequest } from '../middleware/auth.js';
 import { User } from '../models/User.js';
 
 const router = Router();
+const BYPASS_CREDITS = process.env.BYPASS_CREDITS !== 'false';
+const TESTING_CREDITS = 9999;
 
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -30,21 +32,27 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
     return;
   }
 
-  // Atomically check & deduct 1 credit before opening SSE stream
-  const chargedUser = await User.findOneAndUpdate(
-    { _id: req.userId, credits: { $gte: 1 } },
-    { $inc: { credits: -1 } },
-    { new: true }
-  );
+  let chargedCredits = TESTING_CREDITS;
 
-  if (!chargedUser) {
-    res.status(402).json({
-      success: false,
-      code: 'INSUFFICIENT_CREDITS',
-      credits: 0,
-      message: 'You are out of Aura credits. Top up credits to keep chatting.',
-    });
-    return;
+  if (!BYPASS_CREDITS) {
+    // Atomically check & deduct 5 credits before opening SSE stream
+    const chargedUser = await User.findOneAndUpdate(
+      { _id: req.userId, credits: { $gte: 5 } },
+      { $inc: { credits: -5 } },
+      { new: true }
+    );
+
+    if (!chargedUser) {
+      res.status(402).json({
+        success: false,
+        code: 'INSUFFICIENT_CREDITS',
+        credits: 0,
+        message: 'You are out of Aura credits. Top up credits to keep chatting.',
+      });
+      return;
+    }
+
+    chargedCredits = chargedUser.credits;
   }
 
   res.setHeader('Content-Type', 'text/event-stream');
@@ -58,7 +66,7 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
     clientClosed = true;
   });
 
-  const candidateModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  const candidateModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
 
   try {
     const ai = getGeminiClient();
@@ -125,28 +133,28 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
     }
 
     if (!clientClosed) {
-      res.write(`data: ${JSON.stringify({ creditsRemaining: chargedUser.credits })}\n\n`);
+      res.write(`data: ${JSON.stringify({ creditsRemaining: chargedCredits })}\n\n`);
       res.write('data: [DONE]\n\n');
       res.end();
     }
   } catch (error: any) {
-    console.error('Gemini Stream Error:', error);
+  console.error('Gemini Stream Error:', error);
 
-    // Refund the 1 credit if Gemini failed before sending any text
-    if (!emittedAnyChunk) {
-      await User.findByIdAndUpdate(req.userId, { $inc: { credits: 1 } }).catch(() => {});
-    }
-
-    const friendlyMessage =
-      error?.status === 503 || String(error?.message).includes('503')
-        ? 'Aura is experiencing high demand right now. Your credit was refunded—please try again.'
-        : 'Unable to reach Aura right now. Your credit was refunded—please try again.';
-
-    if (!clientClosed) {
-      res.write(`data: ${JSON.stringify({ error: friendlyMessage, refunded: !emittedAnyChunk })}\n\n`);
-      res.end();
-    }
+  if (!BYPASS_CREDITS && !emittedAnyChunk) {
+    await User.findByIdAndUpdate(req.userId, { $inc: { credits: 5 } }).catch(() => {});
   }
+
+  const detail = error?.message ? ` (${error.message})` : '';
+  const friendlyMessage =
+    error?.status === 503 || String(error?.message).includes('503')
+      ? 'Aura is experiencing high demand right now. Please try again.'
+      : `Unable to reach Aura right now${detail}`;
+
+  if (!clientClosed) {
+    res.write(`data: ${JSON.stringify({ error: friendlyMessage, refunded: !emittedAnyChunk })}\n\n`);
+    res.end();
+  }
+}
 });
 
 export default router;
