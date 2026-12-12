@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
 // Set EXPO_PUBLIC_API_URL in root .env (e.g. https://aura-mobile-pi.vercel.app/api) for physical devices
@@ -16,6 +17,54 @@ export const BASE_URL = (process.env.EXPO_PUBLIC_API_URL || FALLBACK_BASE_URL!).
 const TOKEN_KEY = '@aura_session_token';
 
 export type ActivityEventType = 'login' | 'mood' | 'chat' | 'voice' | 'journal' | 'meditate';
+
+export function getDeviceTelemetry() {
+  const constants = (Platform.constants || {}) as Record<string, any>;
+  const brand = String(constants.Brand || constants.Manufacturer || '').trim();
+  const model = String(constants.Model || '').trim();
+  const expoDeviceName = String(Constants.deviceName || '').trim();
+
+  let phoneName = '';
+  if (Platform.OS === 'android') {
+    const formattedBrand = brand ? brand.charAt(0).toUpperCase() + brand.slice(1) : '';
+    const brandModel =
+      model && formattedBrand && !model.toLowerCase().startsWith(formattedBrand.toLowerCase())
+        ? `${formattedBrand} ${model}`.trim()
+        : model || formattedBrand;
+
+    const isGenericExpoName =
+      !expoDeviceName ||
+      ['android', 'unknown', 'localhost', 'sdk_gphone'].some((g) =>
+        expoDeviceName.toLowerCase().includes(g)
+      );
+
+    if (
+      !isGenericExpoName &&
+      brandModel &&
+      expoDeviceName.toLowerCase() !== brandModel.toLowerCase()
+    ) {
+      phoneName = `${expoDeviceName} (${brandModel})`;
+    } else if (!isGenericExpoName) {
+      phoneName = expoDeviceName;
+    } else {
+      phoneName = brandModel || 'Android Phone';
+    }
+  } else if (Platform.OS === 'ios') {
+    phoneName = expoDeviceName || model || 'iPhone';
+  } else {
+    phoneName = 'Web Browser';
+  }
+
+  const appVersion =
+    Constants.expoConfig?.version ||
+    (Constants as any).nativeAppVersion ||
+    '1.0.0';
+
+  return {
+    deviceName: phoneName,
+    appVersion,
+  };
+}
 
 async function parseJsonSafe(res: Response): Promise<any> {
   const text = await res.text();
@@ -49,25 +98,37 @@ export const apiService = {
       const token = await this.getToken();
       if (!token) return;
 
+      const telemetry = getDeviceTelemetry();
+
       await fetch(`${BASE_URL}/activity`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
+          'x-device-name': telemetry.deviceName,
+          'x-app-version': telemetry.appVersion,
         },
-        body: JSON.stringify({ type, summary, metadata }),
+        body: JSON.stringify({
+          type,
+          summary,
+          ...telemetry,
+          metadata: { ...telemetry, ...metadata },
+        }),
       });
     } catch {
-      // Non-blocking telemetry: ignore network failures so UI interaction is never interrupted
+      // Non-blocking telemetry
     }
   },
 
   // ─── Authentication & Profile ───
   async getMe() {
     const token = await this.getToken();
+    const telemetry = getDeviceTelemetry();
     const res = await fetch(`${BASE_URL}/auth/me`, {
       headers: {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        'x-device-name': telemetry.deviceName,
+        'x-app-version': telemetry.appVersion,
       },
     });
 
@@ -79,10 +140,15 @@ export const apiService = {
   },
 
   async authenticateWithGoogle(idToken: string) {
+    const telemetry = getDeviceTelemetry();
     const res = await fetch(`${BASE_URL}/auth/google`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken }),
+      headers: {
+        'Content-Type': 'application/json',
+        'x-device-name': telemetry.deviceName,
+        'x-app-version': telemetry.appVersion,
+      },
+      body: JSON.stringify({ idToken, ...telemetry }),
     });
 
     const data = await parseJsonSafe(res);
@@ -101,10 +167,15 @@ export const apiService = {
     identityToken: string,
     userMetadata?: { name?: { firstName?: string; lastName?: string } }
   ) {
+    const telemetry = getDeviceTelemetry();
     const res = await fetch(`${BASE_URL}/auth/apple`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ identityToken, user: userMetadata }),
+      headers: {
+        'Content-Type': 'application/json',
+        'x-device-name': telemetry.deviceName,
+        'x-app-version': telemetry.appVersion,
+      },
+      body: JSON.stringify({ identityToken, user: userMetadata, ...telemetry }),
     });
 
     const data = await parseJsonSafe(res);
@@ -136,13 +207,16 @@ export const apiService = {
     }
   ) {
     const token = await this.getToken();
+    const telemetry = getDeviceTelemetry();
     const res = await fetch(`${BASE_URL}/auth/profile/${userId}`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        'x-device-name': telemetry.deviceName,
+        'x-app-version': telemetry.appVersion,
       },
-      body: JSON.stringify(data),
+      body: JSON.stringify({ ...data, ...telemetry }),
     });
 
     const resData = await parseJsonSafe(res);
@@ -279,11 +353,14 @@ export const apiService = {
     onCreditsUpdate?: (creditsRemaining: number) => void
   ): Promise<void> {
     const token = await this.getToken();
+    const telemetry = getDeviceTelemetry();
 
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open('POST', `${BASE_URL}/chat/stream`);
       xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.setRequestHeader('x-device-name', telemetry.deviceName);
+      xhr.setRequestHeader('x-app-version', telemetry.appVersion);
       if (token) {
         xhr.setRequestHeader('Authorization', `Bearer ${token}`);
       }
@@ -361,7 +438,7 @@ export const apiService = {
         reject(new Error('Network error while streaming AI response'));
       };
 
-      xhr.send(JSON.stringify(params));
+      xhr.send(JSON.stringify({ ...params, ...telemetry }));
     });
   },
 };

@@ -1,19 +1,28 @@
-import mongoose, { Schema, model, Document } from 'mongoose';
+import mongoose, { Schema, Document } from 'mongoose';
+
+export interface IMoodEntry {
+  mood: string;
+  recordedAt: Date;
+}
 
 export interface IUser extends Document {
-  firebaseUid?: string;
+  email: string;
   googleId?: string;
   appleId?: string;
-  email: string;
   fullName: string;
-  avatarUrl?: string;
-  gender?: 'male' | 'female' | 'non-binary' | 'prefer-not-to-say' | string;
-  onboardingCompleted: boolean;
+  gender?: string;
   dateOfBirth?: {
     month: string;
     day: number;
     year: number;
   };
+  avatarUrl?: string;
+  country?: string;
+  deviceName?: string;
+  appVersion?: string;
+  lastActiveAt?: Date;
+  moodHistory: IMoodEntry[];
+  onboardingCompleted: boolean;
   preferences: {
     theme: 'dark' | 'light' | 'auto';
     accentColor: string;
@@ -24,43 +33,42 @@ export interface IUser extends Document {
   };
   subscription: {
     isPro: boolean;
-    tier: 'free' | 'monthly' | 'yearly';
     plan?: string;
-    validUntil?: Date;
-    razorpayCustomerId?: string;
-    razorpaySubscriptionId?: string;
+    expiresAt?: Date;
   };
   credits: number;
   streak: number;
-  status?: string;
-  risk?: string;
-  country?: string;
-  device?: string;
   createdAt: Date;
   updatedAt: Date;
 }
 
 const UserSchema = new Schema<IUser>(
   {
-    firebaseUid: { type: String, unique: true, sparse: true },
-    googleId: { type: String, unique: true, sparse: true },
-    appleId: { type: String, unique: true, sparse: true },
-    email: { type: String, required: true, unique: true, lowercase: true, trim: true, index: true },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    googleId: { type: String, sparse: true },
+    appleId: { type: String, sparse: true },
     fullName: { type: String, default: '' },
-    avatarUrl: { type: String },
-    gender: {
-      type: String,
-      default: 'prefer-not-to-say',
-    },
-    onboardingCompleted: { type: Boolean, default: false },
+    gender: { type: String },
     dateOfBirth: {
-      month: { type: String },
-      day: { type: Number },
-      year: { type: Number },
+      month: String,
+      day: Number,
+      year: Number,
     },
+    avatarUrl: { type: String },
+    country: { type: String, default: 'IN' },
+    deviceName: { type: String, default: '' },
+    appVersion: { type: String, default: '' },
+    lastActiveAt: { type: Date, default: Date.now },
+    moodHistory: [
+      {
+        mood: { type: String, required: true },
+        recordedAt: { type: Date, default: Date.now },
+      },
+    ],
+    onboardingCompleted: { type: Boolean, default: false },
     preferences: {
       theme: { type: String, enum: ['dark', 'light', 'auto'], default: 'dark' },
-      accentColor: { type: String, default: '#6366F1' },
+      accentColor: { type: String, default: '#7C6BFF' },
       fontSize: { type: String, enum: ['small', 'medium', 'large'], default: 'medium' },
       language: { type: String, enum: ['en', 'hi'], default: 'en' },
       dailyReminders: { type: Boolean, default: true },
@@ -68,20 +76,14 @@ const UserSchema = new Schema<IUser>(
     },
     subscription: {
       isPro: { type: Boolean, default: false },
-      tier: { type: String, enum: ['free', 'monthly', 'yearly'], default: 'free' },
-      plan: { type: String, default: 'Free' },
-      validUntil: { type: Date },
-      razorpayCustomerId: { type: String },
-      razorpaySubscriptionId: { type: String },
+      plan: { type: String },
+      expiresAt: { type: Date },
     },
-    credits: { type: Number, default: 9999, min: 0 },
-    streak: { type: Number, default: 0 },
-    status: { type: String, default: 'Active' },
-    risk: { type: String, default: 'Normal' },
-    country: { type: String, default: 'IN' },
-    device: { type: String, default: 'Mobile' },
+    credits: { type: Number, default: 9999 },
+    streak: { type: Number, default: 1 },
   },
   { timestamps: true }
 );
 
-export const User = mongoose.models.User || model<IUser>('User', UserSchema);
+export const User =
+  mongoose.models.User || mongoose.model<IUser>('User', UserSchema);

@@ -12,27 +12,51 @@ const router = Router();
 const BYPASS_CREDITS = process.env.BYPASS_CREDITS !== 'false';
 const TESTING_CREDITS = 9999;
 
+function extractTelemetry(req: Request) {
+  const deviceName = String(
+    req.body?.deviceName || req.headers['x-device-name'] || ''
+  ).trim();
+  const appVersion = String(
+    req.body?.appVersion || req.headers['x-app-version'] || ''
+  ).trim();
+  const country = String(
+    req.headers['x-vercel-ip-country'] || req.body?.country || ''
+  ).trim();
+
+  return { deviceName, appVersion, country };
+}
+
 function formatUserResponse(user: IUser) {
   const effectiveCredits = BYPASS_CREDITS
     ? Math.max(user.credits ?? 0, TESTING_CREDITS)
     : (user.credits ?? 20);
 
+  const phoneName = user.deviceName || '';
+
   return {
     id: String(user._id),
+    _id: String(user._id),
     email: user.email,
     fullName: user.fullName,
     gender: user.gender,
     dateOfBirth: user.dateOfBirth,
     avatarUrl: user.avatarUrl,
+    country: user.country || 'IN',
+    deviceName: phoneName,
+    device: phoneName,
+    appVersion: user.appVersion || '',
+    lastActiveAt: user.lastActiveAt || user.updatedAt,
+    moodHistory: user.moodHistory || [],
     onboardingCompleted: user.onboardingCompleted,
     preferences: user.preferences,
     subscription: user.subscription,
     credits: effectiveCredits,
     streak: user.streak,
+    createdAt: user.createdAt,
   };
 }
 
-// GET /api/auth/me — Refresh current authenticated user profile & credit balance
+// GET /api/auth/me — Refresh current authenticated user profile, telemetry & credit balance
 router.get('/me', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const user = await User.findById(req.userId);
@@ -41,10 +65,16 @@ router.get('/me', requireAuth, async (req: AuthRequest, res: Response): Promise<
       return;
     }
 
+    const { deviceName, appVersion, country } = extractTelemetry(req);
+    if (deviceName) user.deviceName = deviceName;
+    if (appVersion) user.appVersion = appVersion;
+    if (country) user.country = country;
+    user.lastActiveAt = new Date();
+
     if (BYPASS_CREDITS && (user.credits ?? 0) < TESTING_CREDITS) {
       user.credits = TESTING_CREDITS;
-      await user.save();
     }
+    await user.save();
 
     res.json({
       success: true,
@@ -65,6 +95,7 @@ router.post('/google', async (req: Request, res: Response): Promise<void> => {
     }
 
     const verified = await verifyGoogleToken(idToken);
+    const { deviceName, appVersion, country } = extractTelemetry(req);
 
     let user = await User.findOne({
       $or: [{ googleId: verified.oauthId }, { email: verified.email.toLowerCase() }],
@@ -76,26 +107,24 @@ router.post('/google', async (req: Request, res: Response): Promise<void> => {
         googleId: verified.oauthId,
         fullName: verified.fullName || '',
         avatarUrl: verified.avatarUrl,
+        country: country || 'IN',
+        deviceName,
+        appVersion,
+        lastActiveAt: new Date(),
         onboardingCompleted: false,
         credits: BYPASS_CREDITS ? TESTING_CREDITS : 20,
       });
     } else {
-      let dirty = false;
-      if (!user.googleId) {
-        user.googleId = verified.oauthId;
-        dirty = true;
-      }
-      if (verified.avatarUrl && !user.avatarUrl) {
-        user.avatarUrl = verified.avatarUrl;
-        dirty = true;
-      }
+      if (!user.googleId) user.googleId = verified.oauthId;
+      if (verified.avatarUrl && !user.avatarUrl) user.avatarUrl = verified.avatarUrl;
+      if (deviceName) user.deviceName = deviceName;
+      if (appVersion) user.appVersion = appVersion;
+      if (country) user.country = country;
+      user.lastActiveAt = new Date();
       if (BYPASS_CREDITS && (user.credits ?? 0) < TESTING_CREDITS) {
         user.credits = TESTING_CREDITS;
-        dirty = true;
       }
-      if (dirty) {
-        await user.save();
-      }
+      await user.save();
     }
 
     const token = signSessionJwt(String(user._id));
@@ -124,6 +153,7 @@ router.post('/apple', async (req: Request, res: Response): Promise<void> => {
     }
 
     const verified = await verifyAppleToken(identityToken, userMetadata);
+    const { deviceName, appVersion, country } = extractTelemetry(req);
 
     let user = await User.findOne({
       $or: [{ appleId: verified.oauthId }, { email: verified.email.toLowerCase() }],
@@ -134,22 +164,23 @@ router.post('/apple', async (req: Request, res: Response): Promise<void> => {
         email: verified.email,
         appleId: verified.oauthId,
         fullName: verified.fullName || '',
+        country: country || 'IN',
+        deviceName,
+        appVersion,
+        lastActiveAt: new Date(),
         onboardingCompleted: false,
         credits: BYPASS_CREDITS ? TESTING_CREDITS : 20,
       });
     } else {
-      let dirty = false;
-      if (!user.appleId) {
-        user.appleId = verified.oauthId;
-        dirty = true;
-      }
+      if (!user.appleId) user.appleId = verified.oauthId;
+      if (deviceName) user.deviceName = deviceName;
+      if (appVersion) user.appVersion = appVersion;
+      if (country) user.country = country;
+      user.lastActiveAt = new Date();
       if (BYPASS_CREDITS && (user.credits ?? 0) < TESTING_CREDITS) {
         user.credits = TESTING_CREDITS;
-        dirty = true;
       }
-      if (dirty) {
-        await user.save();
-      }
+      await user.save();
     }
 
     const token = signSessionJwt(String(user._id));
@@ -184,8 +215,11 @@ router.patch('/profile/:id', requireAuth, async (req: AuthRequest, res: Response
     }
 
     const { fullName, gender, dateOfBirth, preferences } = req.body;
+    const { deviceName, appVersion } = extractTelemetry(req);
 
-    const updates: Record<string, any> = {};
+    const updates: Record<string, any> = {
+      lastActiveAt: new Date(),
+    };
     if (fullName !== undefined) updates.fullName = fullName;
     if (gender !== undefined) {
       updates.gender = gender;
@@ -193,6 +227,8 @@ router.patch('/profile/:id', requireAuth, async (req: AuthRequest, res: Response
     }
     if (dateOfBirth !== undefined) updates.dateOfBirth = dateOfBirth;
     if (preferences !== undefined) updates.preferences = preferences;
+    if (deviceName) updates.deviceName = deviceName;
+    if (appVersion) updates.appVersion = appVersion;
 
     const updatedUser = await User.findByIdAndUpdate(
       id,
