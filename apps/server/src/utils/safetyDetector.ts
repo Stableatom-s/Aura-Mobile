@@ -15,17 +15,17 @@ export async function evaluateSafetySignal(params: {
   const { userId, source, text } = params;
   if (!userId || !text) return;
 
-  let severity: 'high' | 'medium' | null = null;
+  let severity: 'High' | 'Medium' | null = null;
   let reason = '';
 
   if (HIGH_RISK_PATTERN.test(text)) {
-    severity = 'high';
+    severity = 'High';
     reason = 'Critical crisis language detected';
   } else if (MEDIUM_RISK_PATTERN.test(text)) {
-    severity = 'medium';
+    severity = 'Medium';
     reason = `Emotional distress signal detected in ${source}`;
   } else if (source === 'mood' && /\b(anxious|sad|stressed|lonely|angry|rough|low)\b/i.test(text)) {
-    severity = 'medium';
+    severity = 'Medium';
     reason = `Distress mood logged (${text.trim()})`;
   }
 
@@ -41,6 +41,6 @@ export async function evaluateSafetySignal(params: {
     severity,
     reason,
     excerpt: text.slice(0, 240),
-    status: 'active',
+    status: 'Open',
   });
 }

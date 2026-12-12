@@ -187,8 +187,8 @@ router.get('/users/:id', async (req: Request, res: Response): Promise<void> => {
 router.get('/safety', async (_req: Request, res: Response): Promise<void> => {
   try {
     const flags = await SafetyFlag.find().sort({ createdAt: -1 }).limit(100).lean();
-    const active = flags.filter((f: any) => f.status !== 'resolved');
-    const resolved = flags.filter((f: any) => f.status === 'resolved');
+    const active = flags.filter((f: any) => String(f.status).toLowerCase() !== 'resolved');
+    const resolved = flags.filter((f: any) => String(f.status).toLowerCase() === 'resolved');
 
     res.json({
       success: true,
@@ -213,10 +213,10 @@ router.post('/safety/test', async (_req: Request, res: Response): Promise<void> 
       userName: latestUser?.fullName || 'Aura Member',
       userEmail: latestUser?.email || 'test@aura.app',
       source: 'chat',
-      severity: 'high',
+      severity: 'High',
       reason: 'Emotional distress signal detected in chat',
       excerpt: 'I am feeling really overwhelmed and stressed today.',
-      status: 'active',
+      status: 'Open',
     });
 
     res.status(201).json({ success: true, flag });
@@ -234,11 +234,14 @@ router.patch('/safety/:id/claim', async (req: Request, res: Response): Promise<v
       return;
     }
 
+    const assigneeLabel = req.body?.assignee || 'Super Admin';
     const updated = await SafetyFlag.findByIdAndUpdate(
       id,
       {
         $set: {
-          resolvedBy: req.body?.assignee || 'Super Admin',
+          status: 'Reviewing',
+          assignee: assigneeLabel,
+          resolvedBy: assigneeLabel,
         },
       },
       { new: true }
@@ -264,12 +267,14 @@ router.patch('/safety/:id/resolve', async (req: Request, res: Response): Promise
       return;
     }
 
+    const assigneeLabel = req.body?.resolvedBy || 'Super Admin';
     const updated = await SafetyFlag.findByIdAndUpdate(
       id,
       {
         $set: {
-          status: 'resolved',
-          resolvedBy: req.body?.resolvedBy || 'Super Admin',
+          status: 'Resolved',
+          assignee: assigneeLabel,
+          resolvedBy: assigneeLabel,
           resolvedAt: new Date(),
         },
       },
