@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { StyleSheet, View, SafeAreaView } from "react-native";
 import { Colors } from "@/constants/colors";
 import { ScreenState, JournalRecord, UserProfileData } from "@/types";
@@ -36,6 +36,20 @@ import { AboutView } from "@/screens/profile/AboutView";
 import { TermsView } from "@/screens/profile/TermsView";
 import { VoiceModalView } from "@/screens/modals/VoiceModalView";
 
+function hasCompletedOnboarding(data?: {
+  onboardingCompleted?: boolean;
+  fullName?: string;
+  name?: string;
+  gender?: string;
+}): boolean {
+  if (!data) return false;
+  if (data.onboardingCompleted) return true;
+  const resolvedName = (data.fullName || data.name || "").trim();
+  const hasValidName =
+    Boolean(resolvedName) && resolvedName !== "User" && resolvedName !== "Aura Member";
+  return hasValidName && Boolean(data.gender);
+}
+
 function MainNavigator() {
   const [phase, setPhase] = useState<ScreenState>("splash");
   const [subscriptionReturnPhase, setSubscriptionReturnPhase] = useState<ScreenState>("profile");
@@ -44,13 +58,19 @@ function MainNavigator() {
   const [userId, setUserId] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfileData>(DEFAULT_PROFILE);
   const [journals, setJournals] = useState<JournalRecord[]>([]);
+  const profileRef = useRef<UserProfileData>(DEFAULT_PROFILE);
+
+  const updateProfileState = (next: UserProfileData) => {
+    profileRef.current = next;
+    setProfile(next);
+  };
 
   const loadData = async () => {
     try {
       const storedProfile = await StorageService.getProfile();
       if (storedProfile?.id) {
         setUserId(storedProfile.id);
-        setProfile(storedProfile);
+        updateProfileState(storedProfile);
 
         // Refresh latest credit balance & profile from MongoDB in the background
         const token = await apiService.getToken();
@@ -66,8 +86,10 @@ function MainNavigator() {
                   gender: res.user.gender || storedProfile.gender,
                   avatarUrl: res.user.avatarUrl || storedProfile.avatarUrl,
                   dateOfBirth: res.user.dateOfBirth || storedProfile.dateOfBirth,
-                  onboardingCompleted:
-                    res.user.onboardingCompleted ?? storedProfile.onboardingCompleted,
+                  onboardingCompleted: hasCompletedOnboarding({
+                    ...storedProfile,
+                    ...res.user,
+                  }),
                   preferences: res.user.preferences || storedProfile.preferences,
                   credits:
                     typeof res.user.credits === "number"
@@ -76,7 +98,7 @@ function MainNavigator() {
                   streak: res.user.streak ?? storedProfile.streak,
                   isPremium: res.user.subscription?.isPro ?? storedProfile.isPremium,
                 };
-                setProfile(synced);
+                updateProfileState(synced);
                 StorageService.saveProfile(synced);
               }
             })
@@ -102,6 +124,7 @@ function MainNavigator() {
   const handleCreditsChange = (newCredits: number) => {
     setProfile((prev) => {
       const next: UserProfileData = { ...prev, credits: newCredits };
+      profileRef.current = next;
       StorageService.saveProfile(next);
       return next;
     });
@@ -112,25 +135,26 @@ function MainNavigator() {
     const dbId = userData?.id || userData?._id;
     if (dbId) setUserId(dbId);
 
-    const isComplete = Boolean(
-      userData?.onboardingCompleted && userData?.fullName && userData?.gender
-    );
+    const isComplete = hasCompletedOnboarding(userData);
 
     const updated: UserProfileData = {
-      ...profile,
-      id: dbId || profile.id,
-      email: userData?.email || profile.email,
-      name: userData?.fullName || profile.name,
-      gender: userData?.gender || profile.gender,
-      avatarUrl: userData?.avatarUrl || profile.avatarUrl,
-      dateOfBirth: userData?.dateOfBirth || profile.dateOfBirth,
+      ...profileRef.current,
+      id: dbId || profileRef.current.id,
+      email: userData?.email || profileRef.current.email,
+      name: userData?.fullName || profileRef.current.name,
+      gender: userData?.gender || profileRef.current.gender,
+      avatarUrl: userData?.avatarUrl || profileRef.current.avatarUrl,
+      dateOfBirth: userData?.dateOfBirth || profileRef.current.dateOfBirth,
       onboardingCompleted: isComplete,
-      preferences: userData?.preferences || profile.preferences,
-      credits: typeof userData?.credits === "number" ? userData.credits : profile.credits ?? 20,
-      streak: userData?.streak ?? profile.streak,
-      isPremium: userData?.subscription?.isPro ?? profile.isPremium,
+      preferences: userData?.preferences || profileRef.current.preferences,
+      credits:
+        typeof userData?.credits === "number"
+          ? userData.credits
+          : profileRef.current.credits ?? 20,
+      streak: userData?.streak ?? profileRef.current.streak,
+      isPremium: userData?.subscription?.isPro ?? profileRef.current.isPremium,
     };
-    setProfile(updated);
+    updateProfileState(updated);
     StorageService.saveProfile(updated);
 
     setPhase(isComplete ? "home" : "name-setup");
@@ -138,11 +162,11 @@ function MainNavigator() {
 
   // 2. Name & Birthdate Setup Done -> strictly go to gender-select
   const handleNameComplete = async (name: string, dateOfBirth?: DateOfBirthPayload) => {
-    const updated: UserProfileData = { ...profile, name, dateOfBirth };
-    setProfile(updated);
+    const updated: UserProfileData = { ...profileRef.current, name, dateOfBirth };
+    updateProfileState(updated);
     StorageService.saveProfile(updated);
 
-    const activeUserId = userId || profile.id;
+    const activeUserId = userId || profileRef.current.id;
     if (activeUserId) {
       try {
         await apiService.updateProfile(activeUserId, { fullName: name, dateOfBirth });
@@ -157,17 +181,20 @@ function MainNavigator() {
   // 3. Gender Setup Done -> mark onboardingCompleted & land on home
   const handleGenderComplete = async (gender: string) => {
     const updated: UserProfileData = {
-      ...profile,
+      ...profileRef.current,
       gender,
       onboardingCompleted: true,
     };
-    setProfile(updated);
+    updateProfileState(updated);
     StorageService.saveProfile(updated);
 
-    const activeUserId = userId || profile.id;
+    const activeUserId = userId || profileRef.current.id;
     if (activeUserId) {
       try {
-        await apiService.updateProfile(activeUserId, { gender });
+        await apiService.updateProfile(activeUserId, {
+          gender,
+          onboardingCompleted: true,
+        } as any);
       } catch (err) {
         console.warn("Backend gender sync error:", err);
       }
@@ -199,9 +226,16 @@ function MainNavigator() {
           {/* Onboarding Sequence */}
           {phase === "splash" && (
             <SplashView
-              onNext={() =>
-                setPhase(profile.onboardingCompleted && profile.id ? "home" : "onboarding")
-              }
+              onNext={() => {
+                const latest = profileRef.current;
+                if (latest.id && hasCompletedOnboarding(latest)) {
+                  setPhase("home");
+                } else if (latest.id) {
+                  setPhase("name-setup");
+                } else {
+                  setPhase("onboarding");
+                }
+              }}
             />
           )}
           {phase === "onboarding" && (
@@ -215,7 +249,9 @@ function MainNavigator() {
           )}
           {phase === "name-setup" && (
             <NameSetupView
-              initialName={profile.name === "User" ? "" : profile.name}
+              initialName={
+                profile.name === "User" || profile.name === "Aura Member" ? "" : profile.name
+              }
               onBack={() => setPhase("auth")}
               onNext={handleNameComplete}
             />

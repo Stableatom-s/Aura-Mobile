@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, StyleSheet, Platform } from 'react-native';
-import { Slot } from 'expo-router';
+import { Stack } from 'expo-router';
 import { ThemeProvider, useAppTheme } from '../context/ThemeContext';
 import * as WebBrowser from 'expo-web-browser';
 
@@ -10,7 +10,13 @@ function RootContainer() {
   const { colors } = useAppTheme();
   return (
     <View style={[styles.rootContainer, { backgroundColor: colors.background }]}>
-      <Slot />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          contentStyle: { backgroundColor: colors.background },
+          animation: 'none',
+        }}
+      />
     </View>
   );
 }

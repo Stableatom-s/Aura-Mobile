@@ -9,9 +9,16 @@ export default function OAuthRedirectScreen() {
   const router = useRouter();
 
   useEffect(() => {
+    WebBrowser.maybeCompleteAuthSession();
+
     const timer = setTimeout(() => {
-      router.replace('/');
-    }, 300);
+      if (router.canGoBack()) {
+        router.back();
+      } else {
+        router.replace('/');
+      }
+    }, 100);
+
     return () => clearTimeout(timer);
   }, [router]);
 
