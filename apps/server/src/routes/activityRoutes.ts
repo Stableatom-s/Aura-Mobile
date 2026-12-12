@@ -187,7 +187,7 @@ router.get('/users/:id', async (req: Request, res: Response): Promise<void> => {
 router.get('/safety', async (_req: Request, res: Response): Promise<void> => {
   try {
     const flags = await SafetyFlag.find().sort({ createdAt: -1 }).limit(100).lean();
-    const active = flags.filter((f: any) => f.status === 'active');
+    const active = flags.filter((f: any) => f.status !== 'resolved');
     const resolved = flags.filter((f: any) => f.status === 'resolved');
 
     res.json({
@@ -201,7 +201,7 @@ router.get('/safety', async (_req: Request, res: Response): Promise<void> => {
   }
 });
 
-// POST /api/activity/safety/test — Create a sample safety flag for the latest user to verify the queue
+// POST /api/activity/safety/test — Create a sample safety flag to verify the live queue
 router.post('/safety/test', async (_req: Request, res: Response): Promise<void> => {
   try {
     const latestUser = (await User.findOne()
@@ -222,6 +222,36 @@ router.post('/safety/test', async (_req: Request, res: Response): Promise<void> 
     res.status(201).json({ success: true, flag });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message || 'Failed to create test flag' });
+  }
+});
+
+// PATCH /api/activity/safety/:id/claim — Assign a safety flag to an admin
+router.patch('/safety/:id/claim', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+    if (!id || !mongoose.Types.ObjectId.isValid(id)) {
+      res.status(400).json({ success: false, message: 'Invalid flag ID' });
+      return;
+    }
+
+    const updated = await SafetyFlag.findByIdAndUpdate(
+      id,
+      {
+        $set: {
+          resolvedBy: req.body?.assignee || 'Super Admin',
+        },
+      },
+      { new: true }
+    ).lean();
+
+    if (!updated) {
+      res.status(404).json({ success: false, message: 'Safety flag not found' });
+      return;
+    }
+
+    res.json({ success: true, flag: updated });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message || 'Failed to claim flag' });
   }
 });
 

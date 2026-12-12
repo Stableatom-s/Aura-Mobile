@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Check } from "lucide-react";
+import { Check, Plus } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { ago, type Flag, type User } from "../data";
 
@@ -9,6 +9,7 @@ interface SafetyPageProps {
   onOpenUser: (userId: string) => void;
   onClaimFlag?: (flagId: string) => void;
   onResolveFlag?: (flagId: string) => void;
+  onSimulateFlag?: () => Promise<void> | void;
 }
 
 export function SafetyPage({
@@ -17,9 +18,11 @@ export function SafetyPage({
   onOpenUser,
   onClaimFlag,
   onResolveFlag,
+  onSimulateFlag,
 }: SafetyPageProps) {
   const [activeTab, setActiveTab] = useState<"Active" | "Resolved">("Active");
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isSimulating, setIsSimulating] = useState(false);
 
   useEffect(() => {
     if (!toastMessage) return;
@@ -37,6 +40,18 @@ export function SafetyPage({
   const handleResolve = (flagId: string) => {
     onResolveFlag?.(flagId);
     setToastMessage("Flag resolved · logged to audit trail");
+  };
+
+  const handleSimulate = async () => {
+    if (!onSimulateFlag || isSimulating) return;
+    setIsSimulating(true);
+    try {
+      await onSimulateFlag();
+      setActiveTab("Active");
+      setToastMessage("Simulated safety signal added to queue");
+    } finally {
+      setIsSimulating(false);
+    }
   };
 
   const displayedFlags = flags.filter((f) =>
@@ -72,9 +87,22 @@ export function SafetyPage({
           </button>
         </div>
 
-        <p className="text-xs text-slate-400">
-          Flags are generated automatically from chat, voice, journal and mood signals.
-        </p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-xs text-slate-400">
+            Flags are generated automatically from chat, voice, journal and mood signals.
+          </p>
+          {onSimulateFlag && (
+            <button
+              type="button"
+              onClick={handleSimulate}
+              disabled={isSimulating}
+              className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#161D3B] px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-[#202952] hover:text-white disabled:opacity-50 cursor-pointer"
+            >
+              <Plus className="size-3.5" />
+              {isSimulating ? "Triggering..." : "Simulate Flag"}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Safety Incident Cards Feed */}
@@ -85,14 +113,20 @@ export function SafetyPage({
           </div>
         ) : (
           displayedFlags.map((flag) => {
+            const rawFlag = flag as any;
             const user = users.find((u) => u.id === flag.userId);
-            const userName = user?.name || user?.email || "Unknown User";
+            const userName =
+              user?.name ||
+              rawFlag.userName ||
+              user?.email ||
+              rawFlag.userEmail ||
+              "Aura Member";
             const userHue = typeof user?.hue === "number" ? user.hue : 280;
             const initials =
               userName
                 .split(" ")
                 .filter(Boolean)
-                .map((n) => n[0])
+                .map((n: string) => n[0])
                 .join("")
                 .toUpperCase()
                 .slice(0, 2) || "U";
@@ -119,6 +153,11 @@ export function SafetyPage({
                       {userName}
                     </h4>
                     <p className="text-xs text-slate-400 mt-0.5">{flag.reason}</p>
+                    {rawFlag.excerpt ? (
+                      <p className="text-[11px] text-slate-500 mt-1 italic">
+                        "{rawFlag.excerpt}"
+                      </p>
+                    ) : null}
                   </div>
                 </div>
 
@@ -147,7 +186,7 @@ export function SafetyPage({
 
                   <div className="text-right text-xs leading-relaxed text-slate-400 min-w-[150px]">
                     <p className="font-mono text-[11px] text-slate-300">
-                      {flag.id} · {flag.source}
+                      {flag.id.slice(-8)} · {flag.source}
                     </p>
                     <p className="text-[11px] text-slate-500">
                       {typeof flag.min === "number" ? ago(flag.min) : "—"} ·{" "}

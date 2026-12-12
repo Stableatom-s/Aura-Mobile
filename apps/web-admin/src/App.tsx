@@ -68,7 +68,6 @@ export default function App() {
   const [currentView, setCurrentView] = useState<ViewKey>("overview");
   const [role, setRole] = useState<RoleKey>(() => adminSession?.role || "super");
 
-  // Live MongoDB Atlas state
   const [users, setUsers] = useState<User[]>([]);
   const [flags, setFlags] = useState<Flag[]>([]);
   const [admins, setAdmins] = useState<AdminMember[]>([]);
@@ -125,11 +124,10 @@ export default function App() {
       const safetyData =
         safetyRes && safetyRes.ok ? await safetyRes.json().catch(() => null) : null;
 
-      // 1. Normalize safety queue flags to match Flag interface in data.ts
-      const rawFlags: any[] =
-        (Array.isArray(safetyData?.flags) && safetyData.flags.length > 0
-          ? safetyData.flags
-          : bootstrapData?.flags) || [];
+      // 1. Normalize safety queue flags from /activity/safety
+      const rawFlags: any[] = Array.isArray(safetyData?.flags)
+        ? safetyData.flags
+        : bootstrapData?.flags || [];
 
       const normalizedFlags: Flag[] = rawFlags.map((f: any) => {
         const rawSev = String(f.severity || "").toLowerCase();
@@ -140,7 +138,7 @@ export default function App() {
         const status: Flag["status"] =
           rawStatus === "resolved"
             ? "Resolved"
-            : rawStatus === "reviewing"
+            : rawStatus === "reviewing" || f.resolvedBy
               ? "Reviewing"
               : "Open";
 
@@ -160,10 +158,9 @@ export default function App() {
       setFlags(normalizedFlags);
 
       // 2. Normalize live event stream from /activity/live
-      const rawEvents: any[] =
-        (Array.isArray(liveData?.activities) && liveData.activities.length > 0
-          ? liveData.activities
-          : bootstrapData?.liveEvents) || [];
+      const rawEvents: any[] = Array.isArray(liveData?.activities)
+        ? liveData.activities
+        : bootstrapData?.liveEvents || [];
 
       const normalizedEvents = rawEvents.map((ev: any) => {
         const rawDev = String(
@@ -190,11 +187,10 @@ export default function App() {
         setLiveEvents(normalizedEvents as unknown as LiveEvent[]);
       }
 
-      // 3. Normalize users with real phone names & numeric fields matching User in data.ts
-      const rawUsers: any[] =
-        (Array.isArray(usersData?.users) && usersData.users.length > 0
-          ? usersData.users
-          : bootstrapData?.users) || [];
+      // 3. Normalize users with real phone names
+      const rawUsers: any[] = Array.isArray(usersData?.users)
+        ? usersData.users
+        : bootstrapData?.users || [];
 
       const normalizedUsers: User[] = rawUsers.map((u: any) => {
         const uid = String(u.id || u._id || "");
@@ -218,8 +214,7 @@ export default function App() {
           id: uid,
           name: u.fullName || u.name || "Aura Member",
           email: u.email || "",
-          provider:
-            (u.signInMethod || u.provider) === "Apple" ? "Apple" : "Google",
+          provider: (u.signInMethod || u.provider) === "Apple" ? "Apple" : "Google",
           country: u.country || "IN",
           plan: u.isPro ? "Premium" : u.plan || "Free",
           status: u.status || "Active",
@@ -307,6 +302,18 @@ export default function App() {
     }
   };
 
+  const handleSimulateFlag = async () => {
+    try {
+      await fetch(`${API_BASE}/activity/safety/test`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      await fetchAdminData();
+    } catch (err) {
+      console.error("Failed to simulate safety flag:", err);
+    }
+  };
+
   const handleClaimFlag = async (flagId: string) => {
     const assigneeLabel = adminSession.name || ROLES[role].label;
     setFlags((prev) =>
@@ -315,15 +322,22 @@ export default function App() {
       )
     );
     try {
-      await fetch(`${API_BASE}/admin/flags/${flagId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          status: "Reviewing",
-          assignee: assigneeLabel,
-          adminRole: ROLES[role]?.label,
-        }),
-      });
+      await Promise.all([
+        fetch(`${API_BASE}/activity/safety/${flagId}/claim`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ assignee: assigneeLabel }),
+        }).catch(() => null),
+        fetch(`${API_BASE}/admin/flags/${flagId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            status: "Reviewing",
+            assignee: assigneeLabel,
+            adminRole: ROLES[role]?.label,
+          }),
+        }).catch(() => null),
+      ]);
       fetchAdminData();
     } catch (err) {
       console.error("Failed to claim flag:", err);
@@ -413,6 +427,7 @@ export default function App() {
           onOpenUser={(id) => setSelectedUserId(id)}
           onClaimFlag={handleClaimFlag}
           onResolveFlag={handleResolveFlag}
+          onSimulateFlag={handleSimulateFlag}
         />
       )}
 
