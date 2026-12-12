@@ -35,10 +35,10 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
   let chargedCredits = TESTING_CREDITS;
 
   if (!BYPASS_CREDITS) {
-    // Atomically check & deduct 1 credit before opening SSE stream
+    // Atomically check & deduct 5 credits before opening SSE stream
     const chargedUser = await User.findOneAndUpdate(
-      { _id: req.userId, credits: { $gte: 1 } },
-      { $inc: { credits: -1 } },
+      { _id: req.userId, credits: { $gte: 5 } },
+      { $inc: { credits: -5 } },
       { new: true }
     );
 
@@ -141,7 +141,7 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
   console.error('Gemini Stream Error:', error);
 
   if (!BYPASS_CREDITS && !emittedAnyChunk) {
-    await User.findByIdAndUpdate(req.userId, { $inc: { credits: 1 } }).catch(() => {});
+    await User.findByIdAndUpdate(req.userId, { $inc: { credits: 5 } }).catch(() => {});
   }
 
   const detail = error?.message ? ` (${error.message})` : '';

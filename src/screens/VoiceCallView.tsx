@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   StyleSheet,
   Text,
@@ -8,10 +8,16 @@ import {
   Animated,
   Easing,
 } from 'react-native';
-import { X, MicOff, PhoneOff, Volume2 } from 'lucide-react-native';
+import { X, MicOff, PhoneOff, Volume2, VolumeX } from 'lucide-react-native';
+import * as Speech from 'expo-speech';
+import {
+  ExpoSpeechRecognitionModule,
+  useSpeechRecognitionEvent,
+} from 'expo-speech-recognition';
 import { GlowingOrb } from '@/components/common/GlowingOrb';
 import { ScreenState } from '@/types';
 import { useAppTheme } from '@/context/ThemeContext';
+import { apiService } from '@/services/apiService';
 
 interface VoiceCallViewProps {
   onBack: () => void;
@@ -19,14 +25,44 @@ interface VoiceCallViewProps {
   detectedMood?: string;
 }
 
+type AssistantState = 'initializing' | 'listening' | 'thinking' | 'speaking' | 'muted' | 'error';
+
 export function VoiceCallView({
   onBack,
   onNavigate,
   detectedMood = 'Calm detected',
 }: VoiceCallViewProps) {
   const { colors, fonts, accentColor } = useAppTheme();
+  const [assistantState, setAssistantState] = useState<AssistantState>('initializing');
   const [isMuted, setIsMuted] = useState(false);
   const [isSpeakerOn, setIsSpeakerOn] = useState(true);
+  const [liveTranscript, setLiveTranscript] = useState('');
+  const [assistantReply, setAssistantReply] = useState(
+    "Hi, I'm listening. Tell me what's on your mind."
+  );
+
+  const isMountedRef = useRef(true);
+  const isMutedRef = useRef(false);
+  const isSpeakerOnRef = useRef(true);
+  const stateRef = useRef<AssistantState>('initializing');
+  const latestTranscriptRef = useRef('');
+  const hasSubmittedTurnRef = useRef(false);
+  const historyRef = useRef<Array<{ sender: 'user' | 'ai'; text: string }>>([]);
+
+  useEffect(() => {
+    isMutedRef.current = isMuted;
+  }, [isMuted]);
+
+  useEffect(() => {
+    isSpeakerOnRef.current = isSpeakerOn;
+  }, [isSpeakerOn]);
+
+  const setStatus = useCallback((next: AssistantState) => {
+    stateRef.current = next;
+    if (isMountedRef.current) {
+      setAssistantState(next);
+    }
+  }, []);
 
   const waveHeights = useRef(
     [10, 18, 14, 28, 20, 36, 16, 26, 40, 22, 34, 18, 28, 14, 22, 12].map(
@@ -34,19 +70,51 @@ export function VoiceCallView({
     )
   ).current;
 
+  const animateBarsWithLevel = useCallback(
+    (level: number) => {
+      const normalized = Math.max(0.15, Math.min(1, (level + 2) / 12));
+      waveHeights.forEach((bar, idx) => {
+        const spread = Math.sin((idx / waveHeights.length) * Math.PI);
+        const target = 8 + normalized * 34 * (0.45 + 0.55 * spread);
+        Animated.timing(bar, {
+          toValue: target,
+          duration: 120,
+          useNativeDriver: false,
+        }).start();
+      });
+    },
+    [waveHeights]
+  );
+
   useEffect(() => {
+    if (assistantState === 'muted' || assistantState === 'error') {
+      waveHeights.forEach((anim) =>
+        Animated.timing(anim, {
+          toValue: 8,
+          duration: 200,
+          useNativeDriver: false,
+        }).start()
+      );
+      return;
+    }
+
     const waveAnimations = waveHeights.map((anim, i) =>
       Animated.loop(
         Animated.sequence([
           Animated.timing(anim, {
-            toValue: 8 + Math.random() * 32,
-            duration: 350 + (i % 5) * 80,
+            toValue:
+              assistantState === 'speaking'
+                ? 14 + Math.random() * 28
+                : assistantState === 'thinking'
+                  ? 12 + Math.random() * 14
+                  : 8 + Math.random() * 22,
+            duration: 320 + (i % 5) * 70,
             easing: Easing.inOut(Easing.ease),
             useNativeDriver: false,
           }),
           Animated.timing(anim, {
-            toValue: 6 + Math.random() * 18,
-            duration: 350 + (i % 5) * 80,
+            toValue: 6 + Math.random() * 12,
+            duration: 320 + (i % 5) * 70,
             easing: Easing.inOut(Easing.ease),
             useNativeDriver: false,
           }),
@@ -55,24 +123,284 @@ export function VoiceCallView({
     );
 
     waveAnimations.forEach((anim) => anim.start());
-
     return () => {
       waveAnimations.forEach((anim) => anim.stop());
     };
-  }, []);
+  }, [assistantState, waveHeights]);
+
+  const startListening = useCallback(async () => {
+    if (!isMountedRef.current) return;
+    if (isMutedRef.current) {
+      setStatus('muted');
+      return;
+    }
+
+    try {
+      const perm = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
+      if (!perm.granted) {
+        setStatus('error');
+        setAssistantReply('Microphone permission is required for voice assistant mode.');
+        return;
+      }
+
+      latestTranscriptRef.current = '';
+      hasSubmittedTurnRef.current = false;
+      setLiveTranscript('');
+      setStatus('listening');
+
+      ExpoSpeechRecognitionModule.start({
+        lang: 'en-US',
+        interimResults: true,
+        continuous: false,
+      });
+    } catch {
+      setStatus('error');
+      setAssistantReply('Speech recognition is unavailable on this device.');
+    }
+  }, [setStatus]);
+
+  const askAuraAndSpeak = useCallback(
+    async (spokenText: string) => {
+      const cleanInput = spokenText.trim();
+      if (!cleanInput || !isMountedRef.current) {
+        startListening();
+        return;
+      }
+
+      setStatus('thinking');
+      setLiveTranscript(`"${cleanInput}"`);
+      setAssistantReply('');
+
+      const moodLabel = detectedMood.replace(/\s*detected$/i, '').trim() || 'Calm';
+      let fullResponse = '';
+
+      try {
+        await apiService.streamChatMessage(
+          {
+            message: cleanInput,
+            moodContext: moodLabel,
+            conversationHistory: historyRef.current.slice(-8),
+          },
+          (chunk) => {
+            if (!isMountedRef.current) return;
+            fullResponse += chunk;
+            setAssistantReply(fullResponse);
+          }
+        );
+
+        const finalReply =
+          fullResponse.trim() || "I'm here with you. Could you share a little more?";
+        setAssistantReply(finalReply);
+
+        historyRef.current = [
+          ...historyRef.current,
+          { sender: 'user', text: cleanInput },
+          { sender: 'ai', text: finalReply },
+        ];
+
+        if (!isMountedRef.current) return;
+
+        if (isSpeakerOnRef.current) {
+          setStatus('speaking');
+          Speech.stop();
+          Speech.speak(finalReply, {
+            language: 'en-US',
+            rate: 0.98,
+            pitch: 1.0,
+            onDone: () => {
+              if (isMountedRef.current && stateRef.current === 'speaking') {
+                startListening();
+              }
+            },
+            onStopped: () => {
+              // Handled by caller (mute, interrupt, or exit)
+            },
+            onError: () => {
+              if (isMountedRef.current) {
+                startListening();
+              }
+            },
+          });
+        } else {
+          // Speaker is off: pause briefly so user can read the subtitle, then resume listening
+          setTimeout(() => {
+            if (isMountedRef.current && stateRef.current === 'thinking') {
+              startListening();
+            }
+          }, 2200);
+        }
+      } catch (err: any) {
+        if (!isMountedRef.current) return;
+        const msg = err?.message || 'Unable to reach Aura right now.';
+        setAssistantReply(msg);
+        setTimeout(() => {
+          if (isMountedRef.current) {
+            startListening();
+          }
+        }, 2500);
+      }
+    },
+    [detectedMood, setStatus, startListening]
+  );
+
+  useSpeechRecognitionEvent('start', () => {
+    if (isMountedRef.current && !isMutedRef.current) {
+      setStatus('listening');
+    }
+  });
+
+  useSpeechRecognitionEvent('result', (event) => {
+    const transcript = event.results?.[0]?.transcript || '';
+    if (!transcript) return;
+    latestTranscriptRef.current = transcript;
+    setLiveTranscript(transcript);
+
+    if (event.isFinal && !hasSubmittedTurnRef.current) {
+      hasSubmittedTurnRef.current = true;
+      askAuraAndSpeak(transcript);
+    }
+  });
+
+  useSpeechRecognitionEvent('volumechange', (event) => {
+    if (stateRef.current === 'listening' && typeof event.value === 'number') {
+      animateBarsWithLevel(event.value);
+    }
+  });
+
+  useSpeechRecognitionEvent('end', () => {
+    if (!isMountedRef.current) return;
+
+    if (stateRef.current === 'listening' && !hasSubmittedTurnRef.current) {
+      const pending = latestTranscriptRef.current.trim();
+      if (pending) {
+        hasSubmittedTurnRef.current = true;
+        askAuraAndSpeak(pending);
+      } else if (!isMutedRef.current) {
+        // Silence timeout with no speech captured -> keep assistant listening continuously
+        setTimeout(() => {
+          if (isMountedRef.current && stateRef.current === 'listening' && !isMutedRef.current) {
+            startListening();
+          }
+        }, 250);
+      }
+    }
+  });
+
+  useSpeechRecognitionEvent('error', (event) => {
+    if (!isMountedRef.current) return;
+    if (event.error === 'not-allowed') {
+      setStatus('error');
+      setAssistantReply('Microphone permission denied. Please enable it in Android Settings.');
+      return;
+    }
+
+    if (stateRef.current === 'listening' && !isMutedRef.current && !hasSubmittedTurnRef.current) {
+      setTimeout(() => {
+        if (isMountedRef.current && stateRef.current === 'listening' && !isMutedRef.current) {
+          startListening();
+        }
+      }, 400);
+    }
+  });
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    startListening();
+
+    return () => {
+      isMountedRef.current = false;
+      try {
+        ExpoSpeechRecognitionModule.abort();
+      } catch {
+        // Ignore if already stopped
+      }
+      Speech.stop();
+    };
+  }, [startListening]);
+
+  const handleToggleMute = () => {
+    setIsMuted((prev) => {
+      const nextMuted = !prev;
+      isMutedRef.current = nextMuted;
+      if (nextMuted) {
+        try {
+          ExpoSpeechRecognitionModule.abort();
+        } catch {
+          // Ignore
+        }
+        setStatus('muted');
+      } else {
+        Speech.stop();
+        startListening();
+      }
+      return nextMuted;
+    });
+  };
+
+  const handleToggleSpeaker = () => {
+    setIsSpeakerOn((prev) => {
+      const nextSpeaker = !prev;
+      isSpeakerOnRef.current = nextSpeaker;
+      if (!nextSpeaker) {
+        Speech.stop();
+        if (stateRef.current === 'speaking') {
+          startListening();
+        }
+      }
+      return nextSpeaker;
+    });
+  };
+
+  const handleOrbInterrupt = () => {
+    if (isMutedRef.current) return;
+    if (stateRef.current === 'speaking') {
+      Speech.stop();
+      startListening();
+    } else if (stateRef.current === 'error') {
+      startListening();
+    }
+  };
+
+  const handleEndCall = () => {
+    try {
+      ExpoSpeechRecognitionModule.abort();
+    } catch {
+      // Ignore
+    }
+    Speech.stop();
+    onBack();
+  };
+
+  const statusConfig: Record<AssistantState, { emoji: string; label: string }> = {
+    initializing: { emoji: '🎙️', label: 'Starting mic...' },
+    listening: { emoji: '🎙️', label: 'Listening...' },
+    thinking: { emoji: '✨', label: 'Aura is thinking...' },
+    speaking: { emoji: '🔊', label: 'Aura is speaking (tap orb to interrupt)' },
+    muted: { emoji: '🔇', label: 'Microphone muted' },
+    error: { emoji: '⚠️', label: 'Tap orb to retry' },
+  };
+
+  const currentBadge = statusConfig[assistantState];
 
   return (
     <SafeAreaView style={[styles.safeContainer, { backgroundColor: colors.background }]}>
       {/* Top Header Row */}
       <View style={styles.topRow}>
-        <View style={[styles.listeningBadge, { backgroundColor: `${accentColor}1F`, borderColor: `${accentColor}4D` }]}>
-          <Text style={styles.micEmoji}>🎙️</Text>
-          <Text style={[styles.listeningText, { fontSize: fonts.caption, color: accentColor }]}>Listening...</Text>
+        <View
+          style={[
+            styles.listeningBadge,
+            { backgroundColor: `${accentColor}1F`, borderColor: `${accentColor}4D` },
+          ]}
+        >
+          <Text style={styles.micEmoji}>{currentBadge.emoji}</Text>
+          <Text style={[styles.listeningText, { fontSize: fonts.caption, color: accentColor }]}>
+            {currentBadge.label}
+          </Text>
         </View>
 
         <TouchableOpacity
           style={[styles.closeBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
-          onPress={onBack}
+          onPress={handleEndCall}
           activeOpacity={0.7}
         >
           <X size={18} color={colors.textPrimary} />
@@ -87,10 +415,14 @@ export function VoiceCallView({
         </View>
       </View>
 
-      {/* Center Cinematic Glowing Orb */}
-      <View style={styles.orbCenter}>
+      {/* Center Cinematic Glowing Orb (Tap to interrupt & speak) */}
+      <TouchableOpacity
+        style={styles.orbCenter}
+        onPress={handleOrbInterrupt}
+        activeOpacity={0.85}
+      >
         <GlowingOrb size={88} />
-      </View>
+      </TouchableOpacity>
 
       {/* Audio Waveform Visualizer */}
       <View style={styles.waveformRow}>
@@ -108,16 +440,29 @@ export function VoiceCallView({
         ))}
       </View>
 
-      {/* Subtitle / AI Whisper */}
-      <Text style={[styles.whisperText, { fontSize: fonts.body, color: colors.textSecondary }]}>
-        Tell me more — I'm right here with you.
-      </Text>
+      {/* Live Speech Transcript & Assistant Response */}
+      <View style={styles.transcriptBox}>
+        {Boolean(liveTranscript) && (
+          <Text
+            style={[styles.userTranscriptText, { fontSize: fonts.caption, color: accentColor }]}
+            numberOfLines={2}
+          >
+            {liveTranscript}
+          </Text>
+        )}
+        <Text
+          style={[styles.whisperText, { fontSize: fonts.body, color: colors.textSecondary }]}
+          numberOfLines={4}
+        >
+          {assistantReply || 'Thinking...'}
+        </Text>
+      </View>
 
       {/* Call Actions Row */}
       <View style={styles.callControlsRow}>
         <TouchableOpacity
           style={styles.controlItem}
-          onPress={() => setIsMuted((prev) => !prev)}
+          onPress={handleToggleMute}
           activeOpacity={0.75}
         >
           <View
@@ -136,18 +481,20 @@ export function VoiceCallView({
 
         <TouchableOpacity
           style={styles.controlItem}
-          onPress={onBack}
+          onPress={handleEndCall}
           activeOpacity={0.75}
         >
           <View style={styles.endCallCircle}>
             <PhoneOff size={24} color="#FFFFFF" />
           </View>
-          <Text style={[styles.controlLabel, { fontSize: fonts.caption, color: colors.textSecondary }]}>End</Text>
+          <Text style={[styles.controlLabel, { fontSize: fonts.caption, color: colors.textSecondary }]}>
+            End
+          </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           style={styles.controlItem}
-          onPress={() => setIsSpeakerOn((prev) => !prev)}
+          onPress={handleToggleSpeaker}
           activeOpacity={0.75}
         >
           <View
@@ -157,9 +504,15 @@ export function VoiceCallView({
               !isSpeakerOn && styles.controlCircleInactive,
             ]}
           >
-            <Volume2 size={22} color={isSpeakerOn ? colors.textPrimary : colors.textMuted} />
+            {isSpeakerOn ? (
+              <Volume2 size={22} color={colors.textPrimary} />
+            ) : (
+              <VolumeX size={22} color={colors.textMuted} />
+            )}
           </View>
-          <Text style={[styles.controlLabel, { fontSize: fonts.caption, color: colors.textSecondary }]}>Speaker</Text>
+          <Text style={[styles.controlLabel, { fontSize: fonts.caption, color: colors.textSecondary }]}>
+            {isSpeakerOn ? 'Speaker' : 'Muted Audio'}
+          </Text>
         </TouchableOpacity>
       </View>
 
@@ -167,7 +520,15 @@ export function VoiceCallView({
       <View style={styles.textModeContainer}>
         <TouchableOpacity
           style={[styles.textModeBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
-          onPress={() => onNavigate('chat')}
+          onPress={() => {
+            try {
+              ExpoSpeechRecognitionModule.abort();
+            } catch {
+              // Ignore
+            }
+            Speech.stop();
+            onNavigate('chat');
+          }}
           activeOpacity={0.75}
         >
           <Text style={[styles.textModeBtnText, { fontSize: fonts.caption, color: colors.textPrimary }]}>
@@ -255,18 +616,29 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     opacity: 0.85,
   },
+  transcriptBox: {
+    alignItems: 'center',
+    paddingHorizontal: 28,
+    gap: 6,
+    minHeight: 74,
+    justifyContent: 'center',
+  },
+  userTranscriptText: {
+    textAlign: 'center',
+    fontWeight: '600',
+    fontStyle: 'italic',
+  },
   whisperText: {
     textAlign: 'center',
-    paddingHorizontal: 28,
     fontWeight: '500',
-    marginTop: 4,
+    lineHeight: 22,
   },
   callControlsRow: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
     gap: 32,
-    marginTop: 20,
+    marginTop: 12,
   },
   controlItem: {
     alignItems: 'center',

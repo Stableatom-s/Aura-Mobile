@@ -33,7 +33,8 @@
       "expo-web-browser",
       "expo-apple-authentication",
       "expo-dev-client",
-      "./plugins/withWindowsLongPaths"
+      "./plugins/withWindowsLongPaths",
+      "expo-speech-recognition"
     ]
   }
 }
