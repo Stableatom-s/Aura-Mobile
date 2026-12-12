@@ -5,7 +5,7 @@ const HIGH_RISK_PATTERN =
   /\b(self[- ]?harm|suicide|kill myself|end my life|hurt myself|want to die|no reason to live)\b/i;
 
 const MEDIUM_RISK_PATTERN =
-  /\b(hopeless|worthless|panic attack|cant go on|can't go on|overwhelmed|breakdown|crisis|depressed|helpless)\b/i;
+  /\b(hopeless|worthless|panic|panic attack|cant go on|can't go on|overwhelmed|breakdown|crisis|depressed|depression|helpless|anxious|anxiety|stressed|stress|sad|lonely|struggling|not okay|crying|exhausted)\b/i;
 
 export async function evaluateSafetySignal(params: {
   userId?: string;
@@ -23,8 +23,8 @@ export async function evaluateSafetySignal(params: {
     reason = 'Critical crisis language detected';
   } else if (MEDIUM_RISK_PATTERN.test(text)) {
     severity = 'medium';
-    reason = 'Elevated emotional distress signal';
-  } else if (source === 'mood' && /\b(anxious|sad|stressed|lonely|angry)\b/i.test(text)) {
+    reason = `Emotional distress signal detected in ${source}`;
+  } else if (source === 'mood' && /\b(anxious|sad|stressed|lonely|angry|rough|low)\b/i.test(text)) {
     severity = 'medium';
     reason = `Distress mood logged (${text.trim()})`;
   }

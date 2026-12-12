@@ -24,24 +24,35 @@ interface AdminSession {
   role: RoleKey;
 }
 
-function formatRelativeAgo(iso?: string): string {
-  if (!iso) return "Just now";
+function minutesSince(iso?: string): number {
+  if (!iso) return 0;
   const parsed = new Date(iso).getTime();
-  if (Number.isNaN(parsed)) return iso;
-  const diffMin = Math.max(0, Math.floor((Date.now() - parsed) / 60000));
-  if (diffMin < 1) return "Just now";
-  if (diffMin < 60) return `${diffMin} min ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr} hr ago`;
-  return `${Math.floor(diffHr / 24)} days ago`;
+  if (Number.isNaN(parsed)) return 0;
+  return Math.max(0, Math.floor((Date.now() - parsed) / 60000));
 }
 
-function formatJoinedDays(iso?: string): string {
-  if (!iso) return "-";
+function daysSince(iso?: string): number {
+  if (!iso) return 0;
   const parsed = new Date(iso).getTime();
-  if (Number.isNaN(parsed)) return iso;
-  const days = Math.max(0, Math.floor((Date.now() - parsed) / 86400000));
-  return `${days} days ago`;
+  if (Number.isNaN(parsed)) return 0;
+  return Math.max(0, Math.floor((Date.now() - parsed) / 86400000));
+}
+
+function hashHue(id: string): number {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) {
+    hash = (hash * 31 + id.charCodeAt(i)) % 360;
+  }
+  return Math.abs(hash);
+}
+
+function formatSourceLabel(raw?: string): string {
+  const s = String(raw || "").toLowerCase();
+  if (s === "chat") return "Chat";
+  if (s === "voice") return "Voice";
+  if (s === "journal") return "Journal";
+  if (s === "mood") return "Mood Trend";
+  return raw || "Chat";
 }
 
 export default function App() {
@@ -87,7 +98,6 @@ export default function App() {
     team: "team",
   };
 
-  // Immediate redirect if current page is unauthorized for the selected role
   useEffect(() => {
     const requiredPerm = VIEW_PERMISSIONS[currentView];
     if (requiredPerm && !can(requiredPerm)) {
@@ -115,45 +125,41 @@ export default function App() {
       const safetyData =
         safetyRes && safetyRes.ok ? await safetyRes.json().catch(() => null) : null;
 
-      // 1. Merge users with real phone names (never hardcoded "Mobile")
-      const rawUsers: any[] =
-        (Array.isArray(usersData?.users) && usersData.users.length > 0
-          ? usersData.users
-          : bootstrapData?.users) || [];
+      // 1. Normalize safety queue flags to match Flag interface in data.ts
+      const rawFlags: any[] =
+        (Array.isArray(safetyData?.flags) && safetyData.flags.length > 0
+          ? safetyData.flags
+          : bootstrapData?.flags) || [];
 
-      const normalizedUsers = rawUsers.map((u: any) => {
-        const uid = String(u.id || u._id || "");
-        const rawDev = String(u.deviceName || u.device || "").trim();
-        const phoneName =
-          rawDev && rawDev.toLowerCase() !== "mobile" ? rawDev : "Unknown phone";
+      const normalizedFlags: Flag[] = rawFlags.map((f: any) => {
+        const rawSev = String(f.severity || "").toLowerCase();
+        const severity: Flag["severity"] =
+          rawSev === "high" ? "High" : rawSev === "low" ? "Low" : "Medium";
+
+        const rawStatus = String(f.status || "").toLowerCase();
+        const status: Flag["status"] =
+          rawStatus === "resolved"
+            ? "Resolved"
+            : rawStatus === "reviewing"
+              ? "Reviewing"
+              : "Open";
 
         return {
-          ...u,
-          id: uid,
-          _id: uid,
-          name: u.fullName || u.name || "Aura Member",
-          fullName: u.fullName || u.name || "Aura Member",
-          email: u.email || "",
-          status: u.status || "Active",
-          plan: u.plan || (u.isPro ? "Pro" : "Free"),
-          provider: u.signInMethod || u.provider || "Google",
-          signInMethod: u.signInMethod || u.provider || "Google",
-          country: u.country || "IN",
-          joined: u.joined || formatJoinedDays(u.createdAt),
-          lastActive: formatRelativeAgo(u.lastActiveAt || u.lastActive),
-          lastActiveAt: u.lastActiveAt || u.lastActive,
-          device: phoneName,
-          deviceName: phoneName,
-          appVersion: u.appVersion && u.appVersion !== "-" ? u.appVersion : "-",
-          moodHistory: Array.isArray(u.moodHistory) ? u.moodHistory : [],
+          ...f,
+          id: String(f._id || f.id || ""),
+          userId: String(f.userId || ""),
+          severity,
+          reason: f.reason || "Distress signal detected",
+          status,
+          min: typeof f.min === "number" ? f.min : minutesSince(f.createdAt),
+          assignee: f.resolvedBy || f.assignee || null,
+          source: formatSourceLabel(f.source),
         };
       });
 
-      if (normalizedUsers.length > 0) {
-        setUsers(normalizedUsers as unknown as User[]);
-      }
+      setFlags(normalizedFlags);
 
-      // 2. Merge live event stream from /activity/live
+      // 2. Normalize live event stream from /activity/live
       const rawEvents: any[] =
         (Array.isArray(liveData?.activities) && liveData.activities.length > 0
           ? liveData.activities
@@ -174,6 +180,7 @@ export default function App() {
           summary: ev.summary || ev.action || "",
           detail: ev.summary || ev.detail || "",
           device: rawDev && rawDev.toLowerCase() !== "mobile" ? rawDev : "Unknown phone",
+          min: typeof ev.min === "number" ? ev.min : minutesSince(ev.createdAt),
           timestamp: ev.createdAt || ev.timestamp || new Date().toISOString(),
           createdAt: ev.createdAt || ev.timestamp || new Date().toISOString(),
         };
@@ -183,47 +190,79 @@ export default function App() {
         setLiveEvents(normalizedEvents as unknown as LiveEvent[]);
       }
 
-      // 3. Merge safety queue flags from /activity/safety
-      const rawFlags: any[] =
-        (Array.isArray(safetyData?.flags) && safetyData.flags.length > 0
-          ? safetyData.flags
-          : bootstrapData?.flags) || [];
+      // 3. Normalize users with real phone names & numeric fields matching User in data.ts
+      const rawUsers: any[] =
+        (Array.isArray(usersData?.users) && usersData.users.length > 0
+          ? usersData.users
+          : bootstrapData?.users) || [];
 
-      const normalizedFlags = rawFlags.map((f: any) => ({
-        ...f,
-        id: String(f._id || f.id || ""),
-        userId: String(f.userId || ""),
-        userName: f.userName || "Aura Member",
-        userEmail: f.userEmail || "",
-        source: f.source || "chat",
-        severity: f.severity === "high" ? "High" : f.severity === "medium" ? "Medium" : (f.severity || "Medium"),
-        reason: f.reason || "Distress signal detected",
-        snippet: f.excerpt || f.snippet || "",
-        excerpt: f.excerpt || f.snippet || "",
-        status:
-          String(f.status || "").toLowerCase() === "resolved"
-            ? "Resolved"
-            : String(f.status || "").toLowerCase() === "reviewing"
-              ? "Reviewing"
-              : "Open",
-        assignee: f.resolvedBy || f.assignee || "",
-        time: formatRelativeAgo(f.createdAt),
-        createdAt: f.createdAt || new Date().toISOString(),
-      }));
+      const normalizedUsers: User[] = rawUsers.map((u: any) => {
+        const uid = String(u.id || u._id || "");
+        const rawDev = String(u.deviceName || u.device || "").trim();
+        const phoneName =
+          rawDev && rawDev.toLowerCase() !== "mobile" ? rawDev : "Unknown phone";
 
-      setFlags(normalizedFlags as unknown as Flag[]);
+        const userOpenFlags = normalizedFlags.filter(
+          (fl) => fl.userId === uid && fl.status !== "Resolved"
+        );
+        const risk: User["risk"] = userOpenFlags.some((fl) => fl.severity === "High")
+          ? "High"
+          : userOpenFlags.length > 0
+            ? "Watch"
+            : u.risk || "None";
 
-      // 4. Preserve bootstrap stats/billing/admins/logs and enrich liveMetrics
+        const userEvents = normalizedEvents.filter((ev) => ev.userId === uid);
+
+        return {
+          ...u,
+          id: uid,
+          name: u.fullName || u.name || "Aura Member",
+          email: u.email || "",
+          provider:
+            (u.signInMethod || u.provider) === "Apple" ? "Apple" : "Google",
+          country: u.country || "IN",
+          plan: u.isPro ? "Premium" : u.plan || "Free",
+          status: u.status || "Active",
+          joinedDays:
+            typeof u.joinedDays === "number" ? u.joinedDays : daysSince(u.createdAt),
+          lastMin:
+            typeof u.lastMin === "number"
+              ? u.lastMin
+              : minutesSince(u.lastActiveAt || u.lastActive),
+          sessions: typeof u.sessions === "number" ? u.sessions : Math.max(1, userEvents.length),
+          messages:
+            typeof u.messages === "number"
+              ? u.messages
+              : userEvents.filter((e) => e.type === "chat").length,
+          voiceMin: typeof u.voiceMin === "number" ? u.voiceMin : 0,
+          journals:
+            typeof u.journals === "number"
+              ? u.journals
+              : userEvents.filter((e) => e.type === "journal").length,
+          streak: typeof u.streak === "number" ? u.streak : 1,
+          mood: Array.isArray(u.mood) ? u.mood : [],
+          device: phoneName,
+          deviceName: phoneName,
+          os: u.os || "Android",
+          version: u.appVersion && u.appVersion !== "-" ? u.appVersion : u.version || "1.0.0",
+          appVersion: u.appVersion && u.appVersion !== "-" ? u.appVersion : "-",
+          lastActiveAt: u.lastActiveAt || u.lastActive,
+          createdAt: u.createdAt,
+          risk,
+          hue: typeof u.hue === "number" ? u.hue : hashHue(uid),
+        };
+      });
+
+      if (normalizedUsers.length > 0) {
+        setUsers(normalizedUsers);
+      }
+
       if (bootstrapData?.admins) setAdmins(bootstrapData.admins);
       if (bootstrapData?.logs) setAuditLogs(bootstrapData.logs);
       if (bootstrapData?.billing) setBilling(bootstrapData.billing);
       if (bootstrapData?.stats) setStats(bootstrapData.stats);
 
-      const onlineCount = normalizedUsers.filter((u: any) => {
-        if (!u.lastActiveAt) return false;
-        return Date.now() - new Date(u.lastActiveAt).getTime() < 15 * 60 * 1000;
-      }).length;
-
+      const onlineCount = normalizedUsers.filter((u) => u.lastMin < 15).length;
       setLiveMetrics((prev) => ({
         ...(bootstrapData?.liveMetrics || prev || {}),
         activeNow: Math.max(onlineCount, (bootstrapData?.liveMetrics as any)?.activeNow || 0),
@@ -244,7 +283,6 @@ export default function App() {
     return () => clearInterval(pollInterval);
   }, [adminSession, fetchAdminData]);
 
-  // Show LoginPage until authenticated
   if (!adminSession) {
     return <AdminLoginPage onLoginSuccess={handleLoginSuccess} />;
   }
@@ -409,7 +447,6 @@ export default function App() {
         />
       )}
 
-      {/* Slide-over User Inspection Drawer */}
       <AnimatePresence>
         {selectedUser && (
           <UserDrawer
