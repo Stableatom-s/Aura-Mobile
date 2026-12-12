@@ -4,7 +4,7 @@
     "slug": "Aura-Mobile",
     "scheme": [
       "aura",
-      "com.googleusercontent.apps.YOUR_ANDROID_CLIENT_ID_PREFIX"
+      "com.googleusercontent.apps.18916702954-mo18racbn5r6g8dmr9ne6kap30m81rro"
     ],
     "version": "1.0.0",
     "orientation": "portrait",
@@ -32,7 +32,8 @@
       "expo-router",
       "expo-web-browser",
       "expo-apple-authentication",
-      "expo-dev-client"
+      "expo-dev-client",
+      "./plugins/withWindowsLongPaths"
     ]
   }
 }
