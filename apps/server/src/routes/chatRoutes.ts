@@ -66,7 +66,7 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
     clientClosed = true;
   });
 
-  const candidateModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+  const candidateModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
 
   try {
     const ai = getGeminiClient();
@@ -138,23 +138,23 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
       res.end();
     }
   } catch (error: any) {
-    console.error('Gemini Stream Error:', error);
+  console.error('Gemini Stream Error:', error);
 
-    // Refund the 1 credit if Gemini failed before sending any text
-    if (!BYPASS_CREDITS && !emittedAnyChunk) {
-      await User.findByIdAndUpdate(req.userId, { $inc: { credits: 1 } }).catch(() => {});
-    }
-
-    const friendlyMessage =
-      error?.status === 503 || String(error?.message).includes('503')
-        ? 'Aura is experiencing high demand right now. Your credit was refunded—please try again.'
-        : 'Unable to reach Aura right now. Your credit was refunded—please try again.';
-
-    if (!clientClosed) {
-      res.write(`data: ${JSON.stringify({ error: friendlyMessage, refunded: !emittedAnyChunk })}\n\n`);
-      res.end();
-    }
+  if (!BYPASS_CREDITS && !emittedAnyChunk) {
+    await User.findByIdAndUpdate(req.userId, { $inc: { credits: 1 } }).catch(() => {});
   }
+
+  const detail = error?.message ? ` (${error.message})` : '';
+  const friendlyMessage =
+    error?.status === 503 || String(error?.message).includes('503')
+      ? 'Aura is experiencing high demand right now. Please try again.'
+      : `Unable to reach Aura right now${detail}`;
+
+  if (!clientClosed) {
+    res.write(`data: ${JSON.stringify({ error: friendlyMessage, refunded: !emittedAnyChunk })}\n\n`);
+    res.end();
+  }
+}
 });
 
 export default router;
