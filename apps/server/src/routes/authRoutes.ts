@@ -9,8 +9,14 @@ import {
 } from '../services/authService.js';
 
 const router = Router();
+const BYPASS_CREDITS = process.env.BYPASS_CREDITS !== 'false';
+const TESTING_CREDITS = 9999;
 
 function formatUserResponse(user: IUser) {
+  const effectiveCredits = BYPASS_CREDITS
+    ? Math.max(user.credits ?? 0, TESTING_CREDITS)
+    : (user.credits ?? 20);
+
   return {
     id: String(user._id),
     email: user.email,
@@ -21,7 +27,7 @@ function formatUserResponse(user: IUser) {
     onboardingCompleted: user.onboardingCompleted,
     preferences: user.preferences,
     subscription: user.subscription,
-    credits: user.credits ?? 20,
+    credits: effectiveCredits,
     streak: user.streak,
   };
 }
@@ -33,6 +39,11 @@ router.get('/me', requireAuth, async (req: AuthRequest, res: Response): Promise<
     if (!user) {
       res.status(404).json({ success: false, message: 'User not found' });
       return;
+    }
+
+    if (BYPASS_CREDITS && (user.credits ?? 0) < TESTING_CREDITS) {
+      user.credits = TESTING_CREDITS;
+      await user.save();
     }
 
     res.json({
@@ -66,13 +77,25 @@ router.post('/google', async (req: Request, res: Response): Promise<void> => {
         fullName: verified.fullName || '',
         avatarUrl: verified.avatarUrl,
         onboardingCompleted: false,
+        credits: BYPASS_CREDITS ? TESTING_CREDITS : 20,
       });
-    } else if (!user.googleId) {
-      user.googleId = verified.oauthId;
+    } else {
+      let dirty = false;
+      if (!user.googleId) {
+        user.googleId = verified.oauthId;
+        dirty = true;
+      }
       if (verified.avatarUrl && !user.avatarUrl) {
         user.avatarUrl = verified.avatarUrl;
+        dirty = true;
       }
-      await user.save();
+      if (BYPASS_CREDITS && (user.credits ?? 0) < TESTING_CREDITS) {
+        user.credits = TESTING_CREDITS;
+        dirty = true;
+      }
+      if (dirty) {
+        await user.save();
+      }
     }
 
     const token = signSessionJwt(String(user._id));
@@ -112,10 +135,21 @@ router.post('/apple', async (req: Request, res: Response): Promise<void> => {
         appleId: verified.oauthId,
         fullName: verified.fullName || '',
         onboardingCompleted: false,
+        credits: BYPASS_CREDITS ? TESTING_CREDITS : 20,
       });
-    } else if (!user.appleId) {
-      user.appleId = verified.oauthId;
-      await user.save();
+    } else {
+      let dirty = false;
+      if (!user.appleId) {
+        user.appleId = verified.oauthId;
+        dirty = true;
+      }
+      if (BYPASS_CREDITS && (user.credits ?? 0) < TESTING_CREDITS) {
+        user.credits = TESTING_CREDITS;
+        dirty = true;
+      }
+      if (dirty) {
+        await user.save();
+      }
     }
 
     const token = signSessionJwt(String(user._id));

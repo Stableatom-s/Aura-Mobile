@@ -4,6 +4,8 @@ import { requireAuth, AuthRequest } from '../middleware/auth.js';
 import { User } from '../models/User.js';
 
 const router = Router();
+const BYPASS_CREDITS = process.env.BYPASS_CREDITS !== 'false';
+const TESTING_CREDITS = 9999;
 
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -30,21 +32,27 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
     return;
   }
 
-  // Atomically check & deduct 1 credit before opening SSE stream
-  const chargedUser = await User.findOneAndUpdate(
-    { _id: req.userId, credits: { $gte: 1 } },
-    { $inc: { credits: -1 } },
-    { new: true }
-  );
+  let chargedCredits = TESTING_CREDITS;
 
-  if (!chargedUser) {
-    res.status(402).json({
-      success: false,
-      code: 'INSUFFICIENT_CREDITS',
-      credits: 0,
-      message: 'You are out of Aura credits. Top up credits to keep chatting.',
-    });
-    return;
+  if (!BYPASS_CREDITS) {
+    // Atomically check & deduct 1 credit before opening SSE stream
+    const chargedUser = await User.findOneAndUpdate(
+      { _id: req.userId, credits: { $gte: 1 } },
+      { $inc: { credits: -1 } },
+      { new: true }
+    );
+
+    if (!chargedUser) {
+      res.status(402).json({
+        success: false,
+        code: 'INSUFFICIENT_CREDITS',
+        credits: 0,
+        message: 'You are out of Aura credits. Top up credits to keep chatting.',
+      });
+      return;
+    }
+
+    chargedCredits = chargedUser.credits;
   }
 
   res.setHeader('Content-Type', 'text/event-stream');
@@ -125,7 +133,7 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
     }
 
     if (!clientClosed) {
-      res.write(`data: ${JSON.stringify({ creditsRemaining: chargedUser.credits })}\n\n`);
+      res.write(`data: ${JSON.stringify({ creditsRemaining: chargedCredits })}\n\n`);
       res.write('data: [DONE]\n\n');
       res.end();
     }
@@ -133,7 +141,7 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
     console.error('Gemini Stream Error:', error);
 
     // Refund the 1 credit if Gemini failed before sending any text
-    if (!emittedAnyChunk) {
+    if (!BYPASS_CREDITS && !emittedAnyChunk) {
       await User.findByIdAndUpdate(req.userId, { $inc: { credits: 1 } }).catch(() => {});
     }
 

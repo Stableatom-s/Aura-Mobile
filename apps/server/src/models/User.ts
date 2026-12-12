@@ -74,7 +74,7 @@ const UserSchema = new Schema<IUser>(
       razorpayCustomerId: { type: String },
       razorpaySubscriptionId: { type: String },
     },
-    credits: { type: Number, default: 20, min: 0 },
+    credits: { type: Number, default: 9999, min: 0 },
     streak: { type: Number, default: 0 },
     status: { type: String, default: 'Active' },
     risk: { type: String, default: 'Normal' },
