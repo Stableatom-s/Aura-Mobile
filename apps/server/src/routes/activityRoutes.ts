@@ -201,6 +201,30 @@ router.get('/safety', async (_req: Request, res: Response): Promise<void> => {
   }
 });
 
+// POST /api/activity/safety/test — Create a sample safety flag for the latest user to verify the queue
+router.post('/safety/test', async (_req: Request, res: Response): Promise<void> => {
+  try {
+    const latestUser = (await User.findOne()
+      .sort({ lastActiveAt: -1, updatedAt: -1 })
+      .lean()) as any;
+
+    const flag = await SafetyFlag.create({
+      userId: latestUser?._id || new mongoose.Types.ObjectId(),
+      userName: latestUser?.fullName || 'Aura Member',
+      userEmail: latestUser?.email || 'test@aura.app',
+      source: 'chat',
+      severity: 'high',
+      reason: 'Emotional distress signal detected in chat',
+      excerpt: 'I am feeling really overwhelmed and stressed today.',
+      status: 'active',
+    });
+
+    res.status(201).json({ success: true, flag });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message || 'Failed to create test flag' });
+  }
+});
+
 // PATCH /api/activity/safety/:id/resolve — Mark a safety flag as resolved
 router.patch('/safety/:id/resolve', async (req: Request, res: Response): Promise<void> => {
   try {
