@@ -4,11 +4,10 @@ import { requireAuth, AuthRequest } from '../middleware/auth.js';
 import { User } from '../models/User.js';
 import { ActivityLog } from '../models/ActivityLog.js';
 import { SafetyFlag } from '../models/SafetyFlag.js';
-import { evaluateSafetySignal } from '../utils/safetyDetector.js';
 
 const router = Router();
 
-// POST /api/activity — Record a live action, update phone telemetry & evaluate safety signals
+// POST /api/activity — Record a live action and update phone telemetry (no safety flag creation)
 router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { type, summary, metadata } = req.body;
@@ -57,14 +56,6 @@ router.post('/', requireAuth, async (req: AuthRequest, res: Response): Promise<v
         appVersion: appVersion || user?.appVersion || '',
       },
     });
-
-    if (type === 'mood' || type === 'voice' || type === 'journal') {
-      await evaluateSafetySignal({
-        userId: req.userId,
-        source: type,
-        text: String(metadata?.mood || summary),
-      }).catch(() => {});
-    }
 
     res.status(201).json({ success: true, activity: entry });
   } catch (error: any) {
@@ -201,7 +192,7 @@ router.get('/safety', async (_req: Request, res: Response): Promise<void> => {
   }
 });
 
-// POST /api/activity/safety/test — Create a sample safety flag to verify the live queue
+// POST /api/activity/safety/test — Create a sample chat safety flag to verify the live queue
 router.post('/safety/test', async (_req: Request, res: Response): Promise<void> => {
   try {
     const latestUser = (await User.findOne()
