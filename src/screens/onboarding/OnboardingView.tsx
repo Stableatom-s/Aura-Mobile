@@ -45,62 +45,43 @@ const SLIDES = [
 ];
 
 export function OnboardingView({ onComplete }: { onComplete: () => void }) {
-  const [currentIdx, setCurrentIdx] = useState(0);
-  const [nextIdx, setNextIdx] = useState<number | null>(null);
-  const [isAnimating, setIsAnimating] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const activeIdxRef = useRef(0);
+  const slideAnim = useRef(new Animated.Value(0)).current;
 
   const { width } = useWindowDimensions();
   const { colors, fonts, accentColor } = useAppTheme();
   const { t } = useLanguage();
-  const transitionProgress = useRef(new Animated.Value(0)).current;
 
   const imageSize = Math.min(width * 0.78, 300);
 
-  const animateToNext = (targetIdx: number) => {
-    if (isAnimating) return;
-    setIsAnimating(true);
-    setNextIdx(targetIdx);
-    transitionProgress.setValue(0);
+  const goToSlide = (targetIdx: number) => {
+    activeIdxRef.current = targetIdx;
+    setActiveIdx(targetIdx);
 
-    Animated.timing(transitionProgress, {
-      toValue: 1,
-      duration: 1200,
-      easing: Easing.bezier(0.25, 0.1, 0.25, 1),
+    slideAnim.stopAnimation();
+    Animated.timing(slideAnim, {
+      toValue: targetIdx,
+      duration: 420,
+      easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
-    }).start(() => {
-      setCurrentIdx(targetIdx);
-      setNextIdx(null);
-      transitionProgress.setValue(0);
-      setIsAnimating(false);
-    });
+    }).start();
   };
 
   const handleNext = () => {
-    if (isAnimating) return;
-    if (currentIdx < SLIDES.length - 1) {
-      animateToNext(currentIdx + 1);
+    const current = activeIdxRef.current;
+    if (current < SLIDES.length - 1) {
+      goToSlide(current + 1);
     } else {
+      slideAnim.stopAnimation();
       onComplete();
     }
   };
 
-  const outgoingOpacity = transitionProgress.interpolate({
-    inputRange: [0, 0.7, 1],
-    outputRange: [1, 0.2, 0],
-  });
-  const outgoingTranslateX = transitionProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, -32],
-  });
-
-  const incomingOpacity = transitionProgress.interpolate({
-    inputRange: [0, 0.3, 1],
-    outputRange: [0, 0.5, 1],
-  });
-  const incomingTranslateX = transitionProgress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [32, 0],
-  });
+  const handleSkip = () => {
+    slideAnim.stopAnimation();
+    onComplete();
+  };
 
   return (
     <SafeAreaView
@@ -108,12 +89,11 @@ export function OnboardingView({ onComplete }: { onComplete: () => void }) {
       style={[styles.safeContainer, { backgroundColor: colors.background }]}
     >
       <View style={styles.headerBar}>
-        {currentIdx < SLIDES.length - 1 ? (
+        {activeIdx < SLIDES.length - 1 ? (
           <TouchableOpacity
-            onPress={onComplete}
+            onPress={handleSkip}
             activeOpacity={0.7}
             style={styles.skipBtn}
-            disabled={isAnimating}
           >
             <Text style={[styles.skipText, { fontSize: fonts.caption, color: colors.textSecondary }]}>
               {t('Skip') || 'Skip'}
@@ -125,107 +105,102 @@ export function OnboardingView({ onComplete }: { onComplete: () => void }) {
       </View>
 
       <View style={styles.graphicContainer}>
-        <Animated.View
-          style={[
-            styles.stageLayer,
-            {
-              opacity: outgoingOpacity,
-              transform: [{ translateX: outgoingTranslateX }],
-            },
-          ]}
-        >
-          <Image
-            source={SLIDES[currentIdx].image}
-            style={{ width: imageSize, height: imageSize, borderRadius: 24 }}
-            resizeMode="contain"
-          />
-        </Animated.View>
+        {SLIDES.map((slide, index) => {
+          const opacity = slideAnim.interpolate({
+            inputRange: [index - 1, index, index + 1],
+            outputRange: [0, 1, 0],
+            extrapolate: 'clamp',
+          });
 
-        {nextIdx !== null && (
-          <Animated.View
-            style={[
-              styles.stageLayer,
-              {
-                opacity: incomingOpacity,
-                transform: [{ translateX: incomingTranslateX }],
-              },
-            ]}
-          >
-            <Image
-              source={SLIDES[nextIdx].image}
-              style={{ width: imageSize, height: imageSize, borderRadius: 24 }}
-              resizeMode="contain"
-            />
-          </Animated.View>
-        )}
+          const translateX = slideAnim.interpolate({
+            inputRange: [index - 1, index, index + 1],
+            outputRange: [36, 0, -36],
+            extrapolate: 'clamp',
+          });
+
+          const scale = slideAnim.interpolate({
+            inputRange: [index - 1, index, index + 1],
+            outputRange: [0.96, 1, 0.96],
+            extrapolate: 'clamp',
+          });
+
+          return (
+            <Animated.View
+              key={slide.id}
+              pointerEvents="none"
+              style={[
+                styles.stageLayer,
+                {
+                  opacity,
+                  transform: [{ translateX }, { scale }],
+                },
+              ]}
+            >
+              <Image
+                source={slide.image}
+                style={{ width: imageSize, height: imageSize, borderRadius: 24 }}
+                resizeMode="contain"
+              />
+            </Animated.View>
+          );
+        })}
       </View>
 
       <View style={styles.textAndActionContainer}>
         <View style={styles.textStage}>
-          <Animated.View
-            style={[
-              styles.textLayer,
-              {
-                opacity: outgoingOpacity,
-                transform: [{ translateX: outgoingTranslateX }],
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.slideTitle,
-                { fontSize: fonts.header, color: colors.textPrimary },
-              ]}
-            >
-              {t(SLIDES[currentIdx].title) || SLIDES[currentIdx].title}
-            </Text>
-            <Text
-              style={[
-                styles.slideDesc,
-                { fontSize: fonts.body, color: colors.textSecondary },
-              ]}
-            >
-              {t(SLIDES[currentIdx].description) || SLIDES[currentIdx].description}
-            </Text>
-          </Animated.View>
+          {SLIDES.map((slide, index) => {
+            const opacity = slideAnim.interpolate({
+              inputRange: [index - 1, index, index + 1],
+              outputRange: [0, 1, 0],
+              extrapolate: 'clamp',
+            });
 
-          {nextIdx !== null && (
-            <Animated.View
-              style={[
-                styles.textLayer,
-                {
-                  opacity: incomingOpacity,
-                  transform: [{ translateX: incomingTranslateX }],
-                },
-              ]}
-            >
-              <Text
+            const translateX = slideAnim.interpolate({
+              inputRange: [index - 1, index, index + 1],
+              outputRange: [28, 0, -28],
+              extrapolate: 'clamp',
+            });
+
+            return (
+              <Animated.View
+                key={slide.id}
+                pointerEvents="none"
                 style={[
-                  styles.slideTitle,
-                  { fontSize: fonts.header, color: colors.textPrimary },
+                  styles.textLayer,
+                  {
+                    opacity,
+                    transform: [{ translateX }],
+                  },
                 ]}
               >
-                {t(SLIDES[nextIdx].title) || SLIDES[nextIdx].title}
-              </Text>
-              <Text
-                style={[
-                  styles.slideDesc,
-                  { fontSize: fonts.body, color: colors.textSecondary },
-                ]}
-              >
-                {t(SLIDES[nextIdx].description) || SLIDES[nextIdx].description}
-              </Text>
-            </Animated.View>
-          )}
+                <Text
+                  style={[
+                    styles.slideTitle,
+                    { fontSize: fonts.header, color: colors.textPrimary },
+                  ]}
+                >
+                  {t(slide.title) || slide.title}
+                </Text>
+                <Text
+                  style={[
+                    styles.slideDesc,
+                    { fontSize: fonts.body, color: colors.textSecondary },
+                  ]}
+                >
+                  {t(slide.description) || slide.description}
+                </Text>
+              </Animated.View>
+            );
+          })}
         </View>
 
         <View style={styles.actionRow}>
           <View style={styles.dotsPillGroup}>
-            {SLIDES.map((_, i) => {
-              const isActive = (nextIdx !== null ? nextIdx : currentIdx) === i;
+            {SLIDES.map((slide, i) => {
+              const isActive = activeIdx === i;
               return (
                 <View
-                  key={i}
+                  key={slide.id}
                   style={[
                     styles.dotBase,
                     isActive
@@ -247,10 +222,9 @@ export function OnboardingView({ onComplete }: { onComplete: () => void }) {
             ]}
             onPress={handleNext}
             activeOpacity={0.88}
-            disabled={isAnimating}
           >
             <Text style={[styles.continueBtnText, { fontSize: fonts.body }]}>
-              {currentIdx === SLIDES.length - 1
+              {activeIdx === SLIDES.length - 1
                 ? t('Get Started') || 'Get Started'
                 : t('Continue') || 'Continue'}
             </Text>
