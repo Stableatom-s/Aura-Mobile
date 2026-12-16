@@ -9,24 +9,21 @@ const MEDIUM_RISK_PATTERN =
 
 export async function evaluateSafetySignal(params: {
   userId?: string;
-  source: 'chat' | 'voice' | 'journal' | 'mood';
+  source: 'chat';
   text: string;
 }): Promise<void> {
   const { userId, source, text } = params;
-  if (!userId || !text) return;
+  if (!userId || !text || source !== 'chat') return;
 
   let severity: 'High' | 'Medium' | null = null;
   let reason = '';
 
   if (HIGH_RISK_PATTERN.test(text)) {
     severity = 'High';
-    reason = 'Critical crisis language detected';
+    reason = 'Critical crisis language detected in chat';
   } else if (MEDIUM_RISK_PATTERN.test(text)) {
     severity = 'Medium';
-    reason = `Emotional distress signal detected in ${source}`;
-  } else if (source === 'mood' && /\b(anxious|sad|stressed|lonely|angry|rough|low)\b/i.test(text)) {
-    severity = 'Medium';
-    reason = `Distress mood logged (${text.trim()})`;
+    reason = 'Emotional distress signal detected in chat';
   }
 
   if (!severity) return;
@@ -37,7 +34,7 @@ export async function evaluateSafetySignal(params: {
     userId,
     userName: (user as any)?.fullName || 'Aura Member',
     userEmail: (user as any)?.email || '',
-    source,
+    source: 'chat',
     severity,
     reason,
     excerpt: text.slice(0, 240),
