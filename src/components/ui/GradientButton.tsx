@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useAppTheme } from '@/context/ThemeContext';
 
 export interface GradientButtonProps {
   title?: string;
@@ -35,17 +36,28 @@ export function GradientButton({
   style,
   textStyle,
 }: GradientButtonProps) {
+  const { accentColor, fonts } = useAppTheme();
   const buttonText = title || label || text;
+  const primaryAccent = accentColor || '#6366F1';
+
+  const gradientColors: [string, string, string] = disabled
+    ? ['#334155', '#1E293B', '#0F172A']
+    : ['#818CF8', primaryAccent, '#4F46E5'];
 
   return (
     <TouchableOpacity
       activeOpacity={0.85}
       onPress={onPress}
       disabled={disabled || loading}
-      style={[styles.touchable, disabled && styles.disabled, style]}
+      style={[
+        styles.touchable,
+        { shadowColor: primaryAccent },
+        disabled && styles.disabled,
+        style,
+      ]}
     >
       <LinearGradient
-        colors={disabled ? ['#334155', '#1E293B'] : ['#818CF8', '#6366F1', '#4F46E5']}
+        colors={gradientColors}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 0 }}
         style={styles.gradient}
@@ -57,7 +69,11 @@ export function GradientButton({
         ) : (
           <View style={styles.contentRow}>
             {icon && <View style={styles.iconWrapper}>{icon}</View>}
-            {buttonText ? <Text style={[styles.text, textStyle]}>{buttonText}</Text> : null}
+            {buttonText ? (
+              <Text style={[styles.text, { fontSize: fonts.body + 2 }, textStyle]}>
+                {buttonText}
+              </Text>
+            ) : null}
           </View>
         )}
       </LinearGradient>
@@ -69,7 +85,6 @@ const styles = StyleSheet.create({
   touchable: {
     borderRadius: 18,
     overflow: 'hidden',
-    shadowColor: '#6366F1',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.35,
     shadowRadius: 10,
@@ -98,7 +113,6 @@ const styles = StyleSheet.create({
   },
   text: {
     color: '#FFFFFF',
-    fontSize: 16,
     fontWeight: '700',
   },
 });

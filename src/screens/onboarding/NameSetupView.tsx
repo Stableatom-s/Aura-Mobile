@@ -5,7 +5,6 @@ import {
   View,
   TextInput,
   TouchableOpacity,
-  SafeAreaView,
   KeyboardAvoidingView,
   Platform,
   Modal,
@@ -13,8 +12,10 @@ import {
   NativeSyntheticEvent,
   NativeScrollEvent,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
 
 const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -24,7 +25,7 @@ const MONTHS = [
 const ITEM_HEIGHT = 44;
 const VISIBLE_ITEMS = 5;
 const DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
-const CURRENT_YEAR = 2026;
+const CURRENT_YEAR = new Date().getFullYear();
 const YEARS = Array.from({ length: 100 }, (_, i) => CURRENT_YEAR - i);
 
 export interface DateOfBirthPayload {
@@ -37,21 +38,29 @@ interface NameSetupViewProps {
   onBack?: () => void;
   onNext: (name: string, birthdayObj?: DateOfBirthPayload) => Promise<void> | void;
   initialName?: string;
+  initialBirthday?: DateOfBirthPayload;
   authProvider?: 'google' | 'apple' | 'guest';
 }
 
 export function NameSetupView({
+  onBack,
   onNext,
   initialName = '',
+  initialBirthday,
   authProvider = 'google',
 }: NameSetupViewProps) {
   const { colors, fonts, accentColor } = useAppTheme();
+  const { t } = useLanguage();
+
+  const initialMonthIndex = initialBirthday?.month
+    ? Math.max(0, MONTHS.indexOf(initialBirthday.month))
+    : 0;
 
   const [displayName, setDisplayName] = useState(initialName);
-  const [selectedMonth, setSelectedMonth] = useState(8); // September
-  const [selectedDay, setSelectedDay] = useState(4);
-  const [selectedYear, setSelectedYear] = useState(2000);
-  const [hasSelectedBirthday, setHasSelectedBirthday] = useState(false);
+  const [selectedMonth, setSelectedMonth] = useState(initialMonthIndex);
+  const [selectedDay, setSelectedDay] = useState(initialBirthday?.day || 1);
+  const [selectedYear, setSelectedYear] = useState(initialBirthday?.year || 2000);
+  const [hasSelectedBirthday, setHasSelectedBirthday] = useState(Boolean(initialBirthday));
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -86,7 +95,7 @@ export function NameSetupView({
     setter(index + offsetAdjustment);
   };
 
-  const formattedDate = `${MONTHS[selectedMonth]} ${selectedDay}, ${selectedYear}`;
+  const formattedDate = `${t(MONTHS[selectedMonth]) || MONTHS[selectedMonth]} ${selectedDay}, ${selectedYear}`;
   const trimmedName = displayName.trim();
   const isValid = trimmedName.length > 0;
 
@@ -116,24 +125,42 @@ export function NameSetupView({
   };
 
   return (
-    <SafeAreaView style={[styles.safeContainer, { backgroundColor: colors.background }]}>
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.safeContainer, { backgroundColor: colors.background }]}
+    >
       <KeyboardAvoidingView
         style={styles.container}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <View style={styles.topContent}>
-          <View
-            style={[
-              styles.avatarBadge,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}
-          >
-            {authProvider === 'apple' ? (
-              <Ionicons name="logo-apple" size={22} color={colors.textPrimary} />
-            ) : authProvider === 'google' ? (
-              <Text style={[styles.avatarText, { color: colors.textPrimary }]}>G</Text>
+          <View style={styles.topBadgeRow}>
+            {onBack ? (
+              <TouchableOpacity
+                onPress={onBack}
+                activeOpacity={0.75}
+                style={[
+                  styles.avatarBadge,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
+              >
+                <Ionicons name="chevron-back" size={20} color={colors.textPrimary} />
+              </TouchableOpacity>
             ) : (
-              <Ionicons name="person-outline" size={20} color={colors.textPrimary} />
+              <View
+                style={[
+                  styles.avatarBadge,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
+              >
+                {authProvider === 'apple' ? (
+                  <Ionicons name="logo-apple" size={22} color={colors.textPrimary} />
+                ) : authProvider === 'google' ? (
+                  <Text style={[styles.avatarText, { color: colors.textPrimary }]}>G</Text>
+                ) : (
+                  <Ionicons name="person-outline" size={20} color={colors.textPrimary} />
+                )}
+              </View>
             )}
           </View>
 
@@ -143,7 +170,7 @@ export function NameSetupView({
               { fontSize: fonts.header, color: colors.textPrimary },
             ]}
           >
-            What should we call you?
+            {t('What should we call you?') || 'What should we call you?'}
           </Text>
           <Text
             style={[
@@ -151,11 +178,11 @@ export function NameSetupView({
               { fontSize: fonts.body, color: colors.textSecondary },
             ]}
           >
-            {authProvider === 'apple'
-              ? 'Your name from Apple is pre-filled. Feel free to change it.'
-              : authProvider === 'google'
-                ? 'Your name from Google is pre-filled. Feel free to change it.'
-                : 'Feel free to choose how you want to be called.'}
+            {initialName
+              ? t('Your name from your account is pre-filled. Feel free to change it.') ||
+                'Your name from your account is pre-filled. Feel free to change it.'
+              : t('Feel free to choose how you want to be called.') ||
+                'Feel free to choose how you want to be called.'}
           </Text>
 
           <View style={styles.inputGroup}>
@@ -165,7 +192,7 @@ export function NameSetupView({
                 { fontSize: fonts.caption, color: colors.textMuted },
               ]}
             >
-              DISPLAY NAME
+              {t('DISPLAY NAME') || 'DISPLAY NAME'}
             </Text>
             <View
               style={[
@@ -180,7 +207,7 @@ export function NameSetupView({
                   styles.textInput,
                   { fontSize: fonts.body, color: colors.textPrimary },
                 ]}
-                placeholder="Enter your name"
+                placeholder={t('Enter your name') || 'Enter your name'}
                 placeholderTextColor={colors.textMuted}
                 autoCorrect={false}
               />
@@ -191,7 +218,8 @@ export function NameSetupView({
                 { fontSize: fonts.caption, color: colors.textMuted },
               ]}
             >
-              This is how Aura will address you in conversations.
+              {t('This is how Aura will address you in conversations.') ||
+                'This is how Aura will address you in conversations.'}
             </Text>
           </View>
 
@@ -202,7 +230,7 @@ export function NameSetupView({
                 { fontSize: fonts.caption, color: colors.textMuted },
               ]}
             >
-              DATE OF BIRTH
+              {t('DATE OF BIRTH') || 'DATE OF BIRTH'}
             </Text>
             <TouchableOpacity
               style={[
@@ -226,7 +254,9 @@ export function NameSetupView({
                     : { color: colors.textPrimary },
                 ]}
               >
-                {hasSelectedBirthday ? formattedDate : 'Select your birthday'}
+                {hasSelectedBirthday
+                  ? formattedDate
+                  : t('Select your birthday') || 'Select your birthday'}
               </Text>
             </TouchableOpacity>
             <Text
@@ -235,7 +265,8 @@ export function NameSetupView({
                 { fontSize: fonts.caption, color: colors.textMuted },
               ]}
             >
-              Used to celebrate milestones and personalize your emotional patterns.
+              {t('Used to celebrate milestones and personalize your emotional patterns.') ||
+                'Used to celebrate milestones and personalize your emotional patterns.'}
             </Text>
           </View>
         </View>
@@ -255,7 +286,7 @@ export function NameSetupView({
             activeOpacity={0.85}
           >
             <Text style={[styles.continueText, { fontSize: fonts.body }]}>
-              {isSubmitting ? 'Saving...' : 'Continue →'}
+              {isSubmitting ? t('Saving...') || 'Saving...' : t('Continue →') || 'Continue →'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -287,7 +318,7 @@ export function NameSetupView({
                     { fontSize: fonts.body, color: colors.textSecondary },
                   ]}
                 >
-                  Cancel
+                  {t('Cancel') || 'Cancel'}
                 </Text>
               </TouchableOpacity>
               <Text
@@ -296,7 +327,7 @@ export function NameSetupView({
                   { fontSize: fonts.subheading, color: colors.textPrimary },
                 ]}
               >
-                Select Birthday
+                {t('Select Birthday') || 'Select Birthday'}
               </Text>
               <TouchableOpacity onPress={handleConfirmDate}>
                 <Text
@@ -305,7 +336,7 @@ export function NameSetupView({
                     { fontSize: fonts.body, color: accentColor },
                   ]}
                 >
-                  Confirm
+                  {t('Confirm') || 'Confirm'}
                 </Text>
               </TouchableOpacity>
             </View>
@@ -341,7 +372,7 @@ export function NameSetupView({
                           : [styles.inactiveItemText, { color: colors.textMuted }],
                       ]}
                     >
-                      {month}
+                      {t(month) || month}
                     </Text>
                   </View>
                 ))}
@@ -424,6 +455,11 @@ const styles = StyleSheet.create({
   topContent: {
     paddingTop: 18,
   },
+  topBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 24,
+  },
   avatarBadge: {
     width: 44,
     height: 44,
@@ -431,7 +467,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 24,
   },
   avatarText: {
     fontSize: 18,

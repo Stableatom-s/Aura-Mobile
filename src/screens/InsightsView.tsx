@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   StyleSheet,
   Text,
   View,
   ScrollView,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, {
   Path,
   Defs,
@@ -14,15 +15,15 @@ import Svg, {
 } from 'react-native-svg';
 import { Award, TrendingUp, Flame, MessageCircle } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
+import { StorageService } from '@/services/storage';
+import { apiService } from '@/services/apiService';
+import { EMOTION_SCORES, MoodLogEntry } from '@/screens/HomeView';
 
+const MOOD_LOGS_KEY = '@aura_mood_logs';
 const VB_WIDTH = 600;
 const VB_HEIGHT = 180;
 const X_COORDS = [30, 120, 210, 300, 390, 480, 570];
-const MOOD_Y = [95, 115, 60, 80, 40, 58, 75];
-const ENERGY_Y = [115, 130, 80, 98, 42, 60, 78];
-
-const MOOD_POINTS = X_COORDS.map((x, i) => ({ x, y: MOOD_Y[i] }));
-const ENERGY_POINTS = X_COORDS.map((x, i) => ({ x, y: ENERGY_Y[i] }));
 
 const createCurvedPath = (points: { x: number; y: number }[]) => {
   return points.reduce((acc, pt, i, arr) => {
@@ -36,21 +37,140 @@ const createCurvedPath = (points: { x: number; y: number }[]) => {
   }, '');
 };
 
-const STRESS_DATA = [
-  { day: 'Mon', height: 75, color: '#F87171' },
-  { day: 'Tue', height: 95, color: '#F87171' },
-  { day: 'Wed', height: 50, color: '#34D399' },
-  { day: 'Thu', height: 68, color: '#FBBF24' },
-  { day: 'Fri', height: 30, color: '#34D399' },
-  { day: 'Sat', height: 42, color: '#34D399' },
-  { day: 'Sun', height: 52, color: '#34D399' },
-];
+function getLast7Days(): { key: string; label: string }[] {
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const list: { key: string; label: string }[] = [];
+  const now = new Date();
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(now);
+    d.setDate(now.getDate() - i);
+    list.push({
+      key: d.toISOString().slice(0, 10),
+      label: days[d.getDay()],
+    });
+  }
+  return list;
+}
+
+function scoreToSvgY(score: number): number {
+  const clamped = Math.max(1, Math.min(10, score));
+  return Math.round(155 - ((clamped - 1) / 9) * 120);
+}
 
 export function InsightsView() {
   const { colors, fonts, accentColor } = useAppTheme();
-  const moodPath = createCurvedPath(MOOD_POINTS);
-  const energyPath = createCurvedPath(ENERGY_POINTS);
+  const { t } = useLanguage();
+
+  const [entries, setEntries] = useState<MoodLogEntry[]>([]);
+  const [streak, setStreak] = useState<number>(0);
+  const [totalSessions, setTotalSessions] = useState<number>(0);
+
+  const loadInsights = useCallback(async () => {
+    try {
+      const [profile, rawLogs, localJournals] = await Promise.all([
+        StorageService.getProfile(),
+        AsyncStorage.getItem(MOOD_LOGS_KEY),
+        StorageService.getJournals(),
+      ]);
+
+      setStreak(profile.streak ?? 0);
+
+      const parsedLogs: MoodLogEntry[] = rawLogs ? JSON.parse(rawLogs) : [];
+      let allJournals = localJournals || [];
+
+      try {
+        const res = await apiService.getJournalEntries();
+        const remote = res?.entries || res?.journals || res?.data;
+        if (Array.isArray(remote) && remote.length > 0) {
+          allJournals = remote;
+        }
+      } catch {
+        // Use local journals when offline
+      }
+
+      const journalEntries: MoodLogEntry[] = allJournals.map((j: any) => {
+        const moodName = j.emotion || j.mood || 'Calm';
+        return {
+          emotion: moodName,
+          score: EMOTION_SCORES[moodName] ?? 7.2,
+          timestamp: j.createdAt || j.date || new Date().toISOString(),
+        };
+      });
+
+      const combined = [...parsedLogs, ...journalEntries];
+      setEntries(combined);
+      setTotalSessions(Math.max(profile.sessions ?? 0, combined.length));
+    } catch {
+      // Keep default empty state
+    }
+  }, []);
+
+  useEffect(() => {
+    loadInsights();
+  }, [loadInsights]);
+
+  const daySlots = getLast7Days();
+
+  const dailyMetrics = daySlots.map((slot) => {
+    const dayItems = entries.filter((e) => String(e.timestamp).startsWith(slot.key));
+    if (dayItems.length === 0) {
+      return { mood: null, energy: null, stressHeight: 20, stressColor: colors.border };
+    }
+    const avgMood = dayItems.reduce((sum, item) => sum + item.score, 0) / dayItems.length;
+    const energy = Math.min(10, Math.max(1, avgMood * 0.85 + Math.min(2, dayItems.length * 0.6)));
+    const stressPct = Math.max(0.18, Math.min(1, (10.5 - avgMood) / 7));
+    const stressHeight = Math.round(stressPct * 96);
+    const stressColor =
+      stressPct > 0.65 ? '#F87171' : stressPct > 0.42 ? '#FBBF24' : '#34D399';
+
+    return { mood: avgMood, energy, stressHeight, stressColor };
+  });
+
+  const validMoods = dailyMetrics
+    .map((m) => m.mood)
+    .filter((v): v is number => v !== null);
+
+  const overallAvgMood =
+    validMoods.length > 0
+      ? (validMoods.reduce((a, b) => a + b, 0) / validMoods.length).toFixed(1)
+      : '—';
+
+  const fallbackMood = validMoods.length > 0 ? Number(overallAvgMood) : 5.5;
+
+  const moodPoints = X_COORDS.map((x, idx) => ({
+    x,
+    y: scoreToSvgY(dailyMetrics[idx].mood ?? fallbackMood),
+  }));
+
+  const energyPoints = X_COORDS.map((x, idx) => ({
+    x,
+    y: scoreToSvgY(dailyMetrics[idx].energy ?? Math.max(1, fallbackMood - 0.5)),
+  }));
+
+  const moodPath = createCurvedPath(moodPoints);
+  const energyPath = createCurvedPath(energyPoints);
   const filledAreaPath = `${moodPath} L 570 ${VB_HEIGHT} L 30 ${VB_HEIGHT} Z`;
+
+  const growthScore =
+    entries.length === 0 && streak === 0
+      ? 0
+      : Math.min(
+          100,
+          Math.round(
+            40 +
+              Math.min(25, streak * 2) +
+              Math.min(20, entries.length * 2) +
+              (validMoods.length > 0 ? Number(overallAvgMood) * 1.5 : 0)
+          )
+        );
+
+  const growthSubtext =
+    entries.length === 0
+      ? t('Complete a mood check-in or journal to build your score') ||
+        'Complete a mood check-in or journal to build your score'
+      : `${t('Based on') || 'Based on'} ${entries.length} ${
+          t('logged reflections') || 'logged reflections'
+        }`;
 
   return (
     <ScrollView
@@ -59,49 +179,54 @@ export function InsightsView() {
       showsVerticalScrollIndicator={false}
     >
       <Text style={[styles.screenHeading, { fontSize: fonts.header, color: colors.textPrimary }]}>
-        Mood Insights
+        {t('Mood Insights') || 'Mood Insights'}
       </Text>
       <Text style={[styles.screenSub, { fontSize: fonts.caption, color: colors.textMuted }]}>
-        Review your emotional trends and personal growth
+        {t('Review your emotional trends and personal growth') ||
+          'Review your emotional trends and personal growth'}
       </Text>
 
-      {/* Top 3 Metric Counters */}
       <View style={styles.statsRow}>
         <View style={[styles.statMetricCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <TrendingUp size={16} color="#34D399" />
-          <Text style={[styles.statMetricValue, { fontSize: fonts.title, color: colors.textPrimary }]}>7.8</Text>
-          <Text style={[styles.statMetricLabel, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>
-            Avg Mood
+          <Text style={[styles.statMetricValue, { fontSize: fonts.title, color: colors.textPrimary }]}>
+            {overallAvgMood}
+          </Text>
+          <Text style={[styles.statMetricLabel, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>
+            {t('Avg Mood') || 'Avg Mood'}
           </Text>
         </View>
         <View style={[styles.statMetricCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <Flame size={16} color="#FBBF24" />
-          <Text style={[styles.statMetricValue, { fontSize: fonts.title, color: colors.textPrimary }]}>14d</Text>
-          <Text style={[styles.statMetricLabel, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>
-            Streak
+          <Text style={[styles.statMetricValue, { fontSize: fonts.title, color: colors.textPrimary }]}>
+            {streak}d
+          </Text>
+          <Text style={[styles.statMetricLabel, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>
+            {t('Streak') || 'Streak'}
           </Text>
         </View>
         <View style={[styles.statMetricCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <MessageCircle size={16} color={accentColor} />
-          <Text style={[styles.statMetricValue, { fontSize: fonts.title, color: colors.textPrimary }]}>32</Text>
-          <Text style={[styles.statMetricLabel, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>
-            Sessions
+          <Text style={[styles.statMetricValue, { fontSize: fonts.title, color: colors.textPrimary }]}>
+            {totalSessions}
+          </Text>
+          <Text style={[styles.statMetricLabel, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>
+            {t('Sessions') || 'Sessions'}
           </Text>
         </View>
       </View>
 
-      {/* ─── 1. Weekly Mood Trend Card ─── */}
       <View style={[styles.cardBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <Text style={[styles.cardHeaderTitle, { fontSize: fonts.subheading, color: colors.textPrimary }]}>
-          Weekly Mood Trend
+          {t('Weekly Mood Trend') || 'Weekly Mood Trend'}
         </Text>
 
         <View style={styles.chartWrapper}>
           <View style={styles.yAxisLabels}>
-            <Text style={[styles.axisText, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>10</Text>
-            <Text style={[styles.axisText, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>6</Text>
-            <Text style={[styles.axisText, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>3</Text>
-            <Text style={[styles.axisText, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>0</Text>
+            <Text style={[styles.axisText, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>10</Text>
+            <Text style={[styles.axisText, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>6</Text>
+            <Text style={[styles.axisText, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>3</Text>
+            <Text style={[styles.axisText, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>0</Text>
           </View>
 
           <View style={styles.svgContainer}>
@@ -123,7 +248,7 @@ export function InsightsView() {
               <Path d={energyPath} fill="none" stroke="#34D399" strokeWidth="3.2" />
               <Path d={moodPath} fill="none" stroke={accentColor} strokeWidth="3.8" />
 
-              {MOOD_POINTS.map((pt, idx) => (
+              {moodPoints.map((pt, idx) => (
                 <SvgCircle
                   key={idx}
                   cx={pt.x}
@@ -137,10 +262,10 @@ export function InsightsView() {
             </Svg>
 
             <View style={styles.xAxisRow}>
-              {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => (
-                <View key={day} style={styles.xDayCol}>
-                  <Text style={[styles.xDayLabel, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>
-                    {day}
+              {daySlots.map((slot) => (
+                <View key={slot.key} style={styles.xDayCol}>
+                  <Text style={[styles.xDayLabel, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>
+                    {t(slot.label) || slot.label}
                   </Text>
                 </View>
               ))}
@@ -151,47 +276,56 @@ export function InsightsView() {
         <View style={styles.legendRow}>
           <View style={styles.legendItem}>
             <View style={[styles.legendDot, { backgroundColor: accentColor }]} />
-            <Text style={[styles.legendText, { fontSize: fonts.caption, color: colors.textSecondary }]}>Mood</Text>
+            <Text style={[styles.legendText, { fontSize: fonts.caption, color: colors.textSecondary }]}>
+              {t('Mood') || 'Mood'}
+            </Text>
           </View>
           <View style={styles.legendItem}>
             <View style={[styles.legendDot, { backgroundColor: '#34D399' }]} />
-            <Text style={[styles.legendText, { fontSize: fonts.caption, color: colors.textSecondary }]}>Energy</Text>
+            <Text style={[styles.legendText, { fontSize: fonts.caption, color: colors.textSecondary }]}>
+              {t('Energy') || 'Energy'}
+            </Text>
           </View>
         </View>
       </View>
 
-      {/* ─── 2. Stress Levels Bar Card ─── */}
       <View style={[styles.cardBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <Text style={[styles.cardHeaderTitle, { fontSize: fonts.subheading, color: colors.textPrimary }]}>
-          Stress Levels
+          {t('Stress Levels') || 'Stress Levels'}
         </Text>
         <View style={styles.barChartContainer}>
-          {STRESS_DATA.map((item) => (
-            <View key={item.day} style={styles.barColumn}>
-              <View style={styles.barTrack}>
-                <View
-                  style={[
-                    styles.barFill,
-                    { height: item.height, backgroundColor: item.color },
-                  ]}
-                />
+          {daySlots.map((slot, idx) => {
+            const metric = dailyMetrics[idx];
+            return (
+              <View key={slot.key} style={styles.barColumn}>
+                <View style={styles.barTrack}>
+                  <View
+                    style={[
+                      styles.barFill,
+                      { height: metric.stressHeight, backgroundColor: metric.stressColor },
+                    ]}
+                  />
+                </View>
+                <Text style={[styles.barDayText, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>
+                  {t(slot.label) || slot.label}
+                </Text>
               </View>
-              <Text style={[styles.barDayText, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>
-                {item.day}
-              </Text>
-            </View>
-          ))}
+            );
+          })}
         </View>
       </View>
 
-      {/* ─── 3. Personal Growth Score Card ─── */}
       <View style={[styles.growthCardBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, paddingRight: 12 }}>
           <Text style={[styles.growthTitle, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-            Personal Growth Score
+            {t('Personal Growth Score') || 'Personal Growth Score'}
           </Text>
-          <Text style={[styles.growthScoreBig, { fontSize: fonts.header + 12, color: accentColor }]}>82</Text>
-          <Text style={[styles.growthDelta, { fontSize: fonts.caption }]}>↑ 6 points this month</Text>
+          <Text style={[styles.growthScoreBig, { fontSize: fonts.header + 12, color: accentColor }]}>
+            {growthScore}
+          </Text>
+          <Text style={[styles.growthDelta, { fontSize: fonts.caption }]}>
+            {growthSubtext}
+          </Text>
         </View>
         <View style={[styles.awardCircleOuter, { backgroundColor: `${accentColor}1A` }]}>
           <View style={[styles.awardCircleInner, { backgroundColor: `${accentColor}2A`, borderColor: accentColor }]}>
@@ -207,7 +341,7 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   scrollContent: {
     paddingHorizontal: 20,
-    paddingTop: 10,
+    paddingTop: 12,
     paddingBottom: 110,
   },
   screenHeading: {

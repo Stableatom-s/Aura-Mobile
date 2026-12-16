@@ -1,6 +1,8 @@
 import React from 'react';
 import { View, StyleSheet, Platform } from 'react-native';
 import { Stack } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { ThemeProvider, useAppTheme } from '../context/ThemeContext';
 import * as WebBrowser from 'expo-web-browser';
 
@@ -10,6 +12,7 @@ function RootContainer() {
   const { colors } = useAppTheme();
   return (
     <View style={[styles.rootContainer, { backgroundColor: colors.background }]}>
+      <StatusBar style="auto" />
       <Stack
         screenOptions={{
           headerShown: false,
@@ -36,11 +39,13 @@ function GestureWrapper({ children }: { children: React.ReactNode }) {
 
 export default function RootLayout() {
   return (
-    <ThemeProvider>
-      <GestureWrapper>
-        <RootContainer />
-      </GestureWrapper>
-    </ThemeProvider>
+    <SafeAreaProvider>
+      <ThemeProvider>
+        <GestureWrapper>
+          <RootContainer />
+        </GestureWrapper>
+      </ThemeProvider>
+    </SafeAreaProvider>
   );
 }
 

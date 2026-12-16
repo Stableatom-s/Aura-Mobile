@@ -8,11 +8,14 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Check, Zap } from 'lucide-react-native';
 import { BackHeader } from '@/components/common/BackHeader';
 import { GradientButton } from '@/components/ui/GradientButton';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { apiService } from '@/services/apiService';
+import { DEFAULT_PROFILE } from '@/services/storage';
 import { CreditPack } from '@/types';
 
 let RazorpayCheckout: any = null;
@@ -65,12 +68,13 @@ const PERKS = [
 
 export function SubscriptionView({
   onBack,
-  credits = 20,
+  credits = DEFAULT_PROFILE.credits ?? 0,
   userEmail = '',
   userName = '',
   onCreditsUpdated,
 }: SubscriptionViewProps) {
   const { colors, fonts, accentColor } = useAppTheme();
+  const { t } = useLanguage();
   const [packs, setPacks] = useState<CreditPack[]>(DEFAULT_PACKS);
   const [selectedPackId, setSelectedPackId] = useState<string>('plus_150');
   const [balance, setBalance] = useState<number>(credits);
@@ -94,9 +98,7 @@ export function SubscriptionView({
           onCreditsUpdated?.(res.credits);
         }
       })
-      .catch(() => {
-        // Keep cached balance & default packs if offline
-      });
+      .catch(() => {});
     return () => {
       mounted = false;
     };
@@ -109,22 +111,19 @@ export function SubscriptionView({
 
     if (!RazorpayCheckout) {
       Alert.alert(
-        'Native Build Required',
-        'Razorpay checkout requires the native Android dev build. Run `npx expo prebuild --platform android` and `npx expo run:android`.'
+        t('Native Build Required') || 'Native Build Required',
+        t('Razorpay checkout requires a native dev build.') ||
+          'Razorpay checkout requires a native dev build.'
       );
       return;
     }
 
     try {
       setProcessing(true);
-
-      // 1. Create Razorpay Order on Express backend
       const orderData = await apiService.createCreditOrder(selectedPack.id);
 
-      // 2. Open native Razorpay UPI / Card sheet
       const paymentResult = await RazorpayCheckout.open({
         description: `${selectedPack.name} (${selectedPack.credits} Aura Credits)`,
-        image: 'https://aura.ai/icon.png',
         currency: orderData.currency || 'INR',
         key: orderData.keyId,
         amount: String(orderData.amount),
@@ -137,7 +136,6 @@ export function SubscriptionView({
         theme: { color: accentColor },
       });
 
-      // 3. Verify HMAC signature & credit user balance atomically
       const verified = await apiService.verifyCreditPayment({
         razorpay_order_id: paymentResult.razorpay_order_id,
         razorpay_payment_id: paymentResult.razorpay_payment_id,
@@ -153,8 +151,10 @@ export function SubscriptionView({
       onCreditsUpdated?.(updatedBalance);
 
       Alert.alert(
-        'Credits Added!',
-        `+${selectedPack.credits} credits added to your account. New balance: ${updatedBalance} credits.`
+        t('Credits Added!') || 'Credits Added!',
+        `+${selectedPack.credits} ${t('credits added') || 'credits added'}. ${
+          t('New balance') || 'New balance'
+        }: ${updatedBalance}.`
       );
     } catch (err: any) {
       const description = err?.description || err?.message || '';
@@ -164,8 +164,10 @@ export function SubscriptionView({
 
       if (!isCancelled) {
         Alert.alert(
-          'Payment Incomplete',
-          description || 'Unable to complete payment. No amount was deducted.'
+          t('Payment Incomplete') || 'Payment Incomplete',
+          description ||
+            t('Unable to complete payment. No amount was deducted.') ||
+            'Unable to complete payment. No amount was deducted.'
         );
       }
     } finally {
@@ -174,30 +176,32 @@ export function SubscriptionView({
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <BackHeader title="Aura Credits" onBack={onBack} />
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.container, { backgroundColor: colors.background }]}
+    >
+      <BackHeader title={t('Aura Credits') || 'Aura Credits'} onBack={onBack} />
 
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 40 }}>
-        {/* Current Balance Hero */}
         <View style={styles.badgeHeader}>
           <View style={[styles.boltCircle, { backgroundColor: `${accentColor}22` }]}>
             <Zap size={26} color={accentColor} fill={accentColor} />
           </View>
           <Text style={[styles.balanceLabel, { fontSize: fonts.caption, color: colors.textMuted }]}>
-            AVAILABLE BALANCE
+            {t('AVAILABLE BALANCE') || 'AVAILABLE BALANCE'}
           </Text>
           <Text style={[styles.balanceValue, { color: colors.textPrimary }]}>
             {balance}{' '}
             <Text style={[styles.balanceUnit, { fontSize: fonts.subheading, color: colors.textSecondary }]}>
-              credits
+              {t('credits') || 'credits'}
             </Text>
           </Text>
           <Text style={[styles.subtext, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-            Top up anytime — no recurring subscriptions.
+            {t('Top up anytime — no recurring subscriptions.') ||
+              'Top up anytime — no recurring subscriptions.'}
           </Text>
         </View>
 
-        {/* Credit Pack Selector */}
         <View style={styles.packStack}>
           {packs.map((pack) => {
             const isSelected = pack.id === selectedPackId;
@@ -222,18 +226,20 @@ export function SubscriptionView({
                 <View style={styles.packLeft}>
                   <View style={styles.packTitleRow}>
                     <Text style={[styles.packName, { color: colors.textPrimary, fontSize: fonts.body }]}>
-                      {pack.name}
+                      {t(pack.name) || pack.name}
                     </Text>
                     {isPopular && (
                       <View style={[styles.badgePill, { backgroundColor: `${accentColor}26` }]}>
-                        <Text style={[styles.badgeText, { color: accentColor }]}>POPULAR</Text>
+                        <Text style={[styles.badgeText, { color: accentColor }]}>
+                          {t('POPULAR') || 'POPULAR'}
+                        </Text>
                       </View>
                     )}
                   </View>
                   <Text style={[styles.packCredits, { color: accentColor, fontSize: fonts.subheading }]}>
-                    {pack.credits} Credits{' '}
+                    {pack.credits} {t('Credits') || 'Credits'}{' '}
                     <Text style={[styles.perCredit, { color: colors.textMuted, fontSize: fonts.caption }]}>
-                      (₹{perCredit}/msg)
+                      (₹{perCredit}/{t('msg') || 'msg'})
                     </Text>
                   </Text>
                 </View>
@@ -246,10 +252,9 @@ export function SubscriptionView({
           })}
         </View>
 
-        {/* Perks */}
         <View style={[styles.perksCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <Text style={[styles.perksHeader, { fontSize: fonts.caption, color: colors.textMuted }]}>
-            HOW CREDITS WORK
+            {t('HOW CREDITS WORK') || 'HOW CREDITS WORK'}
           </Text>
           {PERKS.map((p, idx) => (
             <View key={idx} style={styles.perkRow}>
@@ -257,7 +262,7 @@ export function SubscriptionView({
                 <Check size={14} color={accentColor} />
               </View>
               <Text style={[styles.perkText, { fontSize: fonts.body, color: colors.textPrimary }]}>
-                {p}
+                {t(p) || p}
               </Text>
             </View>
           ))}
@@ -267,22 +272,22 @@ export function SubscriptionView({
           <View style={styles.loadingBtn}>
             <ActivityIndicator size="small" color={accentColor} />
             <Text style={[styles.loadingText, { color: colors.textSecondary, fontSize: fonts.body }]}>
-              Opening Razorpay Checkout...
+              {t('Opening Razorpay Checkout...') || 'Opening Razorpay Checkout...'}
             </Text>
           </View>
         ) : (
           <GradientButton
-            title={`Buy ${selectedPack.credits} Credits for ${selectedPack.displayPrice}`}
+            title={`${t('Buy') || 'Buy'} ${selectedPack.credits} ${t('Credits for') || 'Credits for'} ${selectedPack.displayPrice}`}
             onPress={handlePurchaseCredits}
           />
         )}
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, paddingHorizontal: 20, paddingTop: 10 },
+  container: { flex: 1, paddingHorizontal: 20 },
   badgeHeader: { alignItems: 'center', marginVertical: 18 },
   boltCircle: {
     width: 56,

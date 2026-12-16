@@ -1,8 +1,12 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { StyleSheet, Text, View, ScrollView, TouchableOpacity } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+import * as Haptics from "expo-haptics";
 import { Play, Pause } from "lucide-react-native";
 import { BackHeader } from "@/components/common/BackHeader";
 import { useAppTheme } from "@/context/ThemeContext";
+import { useLanguage } from "@/context/LanguageContext";
+import { apiService } from "@/services/apiService";
 
 interface MeditateViewProps {
   onBack: () => void;
@@ -16,76 +20,157 @@ const MEDITATE_SESSIONS = [
   { emoji: "💜", title: "Self-Compassion", duration: "12 min", category: "Anxiety", color: "#C4B5FD" },
 ];
 
+const PHASES = [
+  { label: "Inhale...", seconds: 4 },
+  { label: "Hold...", seconds: 4 },
+  { label: "Exhale...", seconds: 6 },
+];
+
 export function MeditateView({ onBack }: MeditateViewProps) {
   const [isPlaying, setIsPlaying] = useState(false);
+  const [phaseIdx, setPhaseIdx] = useState(0);
+  const [secondsLeft, setSecondsLeft] = useState(PHASES[0].seconds);
+  const [selectedSession, setSelectedSession] = useState<string | null>(null);
   const { colors, fonts, accentColor } = useAppTheme();
+  const { t } = useLanguage();
+
+  useEffect(() => {
+    if (!isPlaying) {
+      setPhaseIdx(0);
+      setSecondsLeft(PHASES[0].seconds);
+      return;
+    }
+
+    const timer = setInterval(() => {
+      setSecondsLeft((prev) => {
+        if (prev > 1) return prev - 1;
+        setPhaseIdx((currIdx) => {
+          const nextIdx = (currIdx + 1) % PHASES.length;
+          setSecondsLeft(PHASES[nextIdx].seconds);
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          return nextIdx;
+        });
+        return 0;
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [isPlaying]);
+
+  const handleTogglePlay = () => {
+    setIsPlaying((prev) => {
+      const next = !prev;
+      if (next) {
+        apiService.logActivity(
+          "meditate",
+          `Started ${selectedSession || "4-4-6 Breathing"} meditation`
+        );
+      }
+      return next;
+    });
+  };
+
+  const currentPhase = PHASES[phaseIdx];
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <BackHeader title="Meditate" onBack={onBack} />
+    <SafeAreaView
+      edges={["top"]}
+      style={[styles.container, { backgroundColor: colors.background }]}
+    >
+      <BackHeader title={t("Meditate") || "Meditate"} onBack={onBack} />
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 110 }}>
         <View style={styles.circleContainer}>
           <View style={[styles.breathOuter, { backgroundColor: `${accentColor}1A` }]}>
             <View style={[styles.breathInner, { backgroundColor: accentColor }]}>
-              <Text style={[styles.statusText, { fontSize: fonts.body }]}>{isPlaying ? "Inhale..." : "Ready"}</Text>
+              <Text style={[styles.statusText, { fontSize: fonts.body }]}>
+                {isPlaying ? `${t(currentPhase.label) || currentPhase.label} ${secondsLeft}s` : t("Ready") || "Ready"}
+              </Text>
             </View>
           </View>
           <Text style={[styles.subPrompt, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-            Start your breathing exercise
+            {selectedSession
+              ? `${t("Session") || "Session"}: ${t(selectedSession) || selectedSession}`
+              : t("Start your breathing exercise") || "Start your breathing exercise"}
           </Text>
 
           <TouchableOpacity
             style={[styles.playBtn, { backgroundColor: accentColor }]}
-            onPress={() => setIsPlaying(!isPlaying)}
+            onPress={handleTogglePlay}
             activeOpacity={0.8}
           >
-            {isPlaying ? <Pause size={24} color="#fff" /> : <Play size={24} color="#fff" fill="#fff" />}
+            {isPlaying ? (
+              <Pause size={24} color="#fff" />
+            ) : (
+              <Play size={24} color="#fff" fill="#fff" />
+            )}
           </TouchableOpacity>
 
           <View style={styles.phaseRow}>
             <View style={{ alignItems: "center" }}>
               <Text style={[styles.phaseNumber, { fontSize: fonts.title, color: accentColor }]}>4s</Text>
-              <Text style={[styles.phaseLabel, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>In</Text>
+              <Text style={[styles.phaseLabel, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>
+                {t("In") || "In"}
+              </Text>
             </View>
             <View style={{ alignItems: "center" }}>
               <Text style={[styles.phaseNumber, { fontSize: fonts.title, color: accentColor }]}>4s</Text>
-              <Text style={[styles.phaseLabel, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>Hold</Text>
+              <Text style={[styles.phaseLabel, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>
+                {t("Hold") || "Hold"}
+              </Text>
             </View>
             <View style={{ alignItems: "center" }}>
               <Text style={[styles.phaseNumber, { fontSize: fonts.title, color: accentColor }]}>6s</Text>
-              <Text style={[styles.phaseLabel, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>Out</Text>
+              <Text style={[styles.phaseLabel, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>
+                {t("Out") || "Out"}
+              </Text>
             </View>
           </View>
         </View>
 
         <Text style={[styles.sectionHeader, { fontSize: fonts.caption, color: colors.textMuted }]}>
-          GUIDED SESSIONS
+          {t("GUIDED SESSIONS") || "GUIDED SESSIONS"}
         </Text>
-        {MEDITATE_SESSIONS.map((sess) => (
-          <TouchableOpacity
-            key={sess.title}
-            style={[styles.cardItem, { backgroundColor: colors.surface, borderColor: colors.border }]}
-            activeOpacity={0.75}
-          >
-            <View style={[styles.emojiSquare, { backgroundColor: colors.background }]}>
-              <Text style={{ fontSize: 20 }}>{sess.emoji}</Text>
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.cardTitle, { fontSize: fonts.body, color: colors.textPrimary }]}>{sess.title}</Text>
-              <Text style={[styles.cardSub, { fontSize: fonts.caption, color: colors.textMuted }]}>
-                {sess.duration} · <Text style={{ color: sess.color }}>{sess.category}</Text>
-              </Text>
-            </View>
-            <Play size={18} color={colors.textMuted} />
-          </TouchableOpacity>
-        ))}
+        {MEDITATE_SESSIONS.map((sess) => {
+          const active = selectedSession === sess.title;
+          return (
+            <TouchableOpacity
+              key={sess.title}
+              style={[
+                styles.cardItem,
+                {
+                  backgroundColor: active ? `${accentColor}14` : colors.surface,
+                  borderColor: active ? accentColor : colors.border,
+                },
+              ]}
+              onPress={() => {
+                setSelectedSession(sess.title);
+                setIsPlaying(true);
+                apiService.logActivity("meditate", `Started ${sess.title} session`);
+              }}
+              activeOpacity={0.75}
+            >
+              <View style={[styles.emojiSquare, { backgroundColor: colors.background }]}>
+                <Text style={{ fontSize: 20 }}>{sess.emoji}</Text>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.cardTitle, { fontSize: fonts.body, color: colors.textPrimary }]}>
+                  {t(sess.title) || sess.title}
+                </Text>
+                <Text style={[styles.cardSub, { fontSize: fonts.caption, color: colors.textMuted }]}>
+                  {sess.duration} · <Text style={{ color: sess.color }}>{t(sess.category) || sess.category}</Text>
+                </Text>
+              </View>
+              <Play size={18} color={active ? accentColor : colors.textMuted} />
+            </TouchableOpacity>
+          );
+        })}
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, paddingHorizontal: 20, paddingTop: 10 },
+  container: { flex: 1, paddingHorizontal: 20 },
   circleContainer: { alignItems: "center", marginVertical: 24 },
   breathOuter: {
     width: 170,
@@ -95,13 +180,14 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   breathInner: {
-    width: 90,
-    height: 90,
-    borderRadius: 45,
+    width: 104,
+    height: 104,
+    borderRadius: 52,
     justifyContent: "center",
     alignItems: "center",
+    paddingHorizontal: 8,
   },
-  statusText: { color: "#fff", fontWeight: "700" },
+  statusText: { color: "#fff", fontWeight: "700", textAlign: "center" },
   subPrompt: { marginTop: 18, marginBottom: 20 },
   playBtn: {
     width: 58,

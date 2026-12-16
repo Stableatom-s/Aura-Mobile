@@ -6,14 +6,12 @@ import {
   TouchableOpacity,
   Animated,
   Easing,
-  SafeAreaView,
   Image,
-  Dimensions,
+  useWindowDimensions,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme } from '@/context/ThemeContext';
-
-const { width } = Dimensions.get('window');
-const IMAGE_SIZE = Math.min(width * 0.78, 300);
+import { useLanguage } from '@/context/LanguageContext';
 
 const SLIDES = [
   {
@@ -51,8 +49,12 @@ export function OnboardingView({ onComplete }: { onComplete: () => void }) {
   const [nextIdx, setNextIdx] = useState<number | null>(null);
   const [isAnimating, setIsAnimating] = useState(false);
 
+  const { width } = useWindowDimensions();
   const { colors, fonts, accentColor } = useAppTheme();
+  const { t } = useLanguage();
   const transitionProgress = useRef(new Animated.Value(0)).current;
+
+  const imageSize = Math.min(width * 0.78, 300);
 
   const animateToNext = (targetIdx: number) => {
     if (isAnimating) return;
@@ -101,8 +103,10 @@ export function OnboardingView({ onComplete }: { onComplete: () => void }) {
   });
 
   return (
-    <SafeAreaView style={[styles.safeContainer, { backgroundColor: colors.background }]}>
-      {/* ─── Top Header: Skip ─── */}
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.safeContainer, { backgroundColor: colors.background }]}
+    >
       <View style={styles.headerBar}>
         {currentIdx < SLIDES.length - 1 ? (
           <TouchableOpacity
@@ -112,7 +116,7 @@ export function OnboardingView({ onComplete }: { onComplete: () => void }) {
             disabled={isAnimating}
           >
             <Text style={[styles.skipText, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-              Skip
+              {t('Skip') || 'Skip'}
             </Text>
           </TouchableOpacity>
         ) : (
@@ -120,9 +124,7 @@ export function OnboardingView({ onComplete }: { onComplete: () => void }) {
         )}
       </View>
 
-      {/* ─── Middle Visual Stage: Rendered Asset Images ─── */}
       <View style={styles.graphicContainer}>
-        {/* Outgoing Image */}
         <Animated.View
           style={[
             styles.stageLayer,
@@ -134,12 +136,11 @@ export function OnboardingView({ onComplete }: { onComplete: () => void }) {
         >
           <Image
             source={SLIDES[currentIdx].image}
-            style={styles.slideImage}
+            style={{ width: imageSize, height: imageSize, borderRadius: 24 }}
             resizeMode="contain"
           />
         </Animated.View>
 
-        {/* Incoming Image */}
         {nextIdx !== null && (
           <Animated.View
             style={[
@@ -152,17 +153,15 @@ export function OnboardingView({ onComplete }: { onComplete: () => void }) {
           >
             <Image
               source={SLIDES[nextIdx].image}
-              style={styles.slideImage}
+              style={{ width: imageSize, height: imageSize, borderRadius: 24 }}
               resizeMode="contain"
             />
           </Animated.View>
         )}
       </View>
 
-      {/* ─── Bottom Content Stage ─── */}
       <View style={styles.textAndActionContainer}>
         <View style={styles.textStage}>
-          {/* Outgoing Text */}
           <Animated.View
             style={[
               styles.textLayer,
@@ -178,7 +177,7 @@ export function OnboardingView({ onComplete }: { onComplete: () => void }) {
                 { fontSize: fonts.header, color: colors.textPrimary },
               ]}
             >
-              {SLIDES[currentIdx].title}
+              {t(SLIDES[currentIdx].title) || SLIDES[currentIdx].title}
             </Text>
             <Text
               style={[
@@ -186,11 +185,10 @@ export function OnboardingView({ onComplete }: { onComplete: () => void }) {
                 { fontSize: fonts.body, color: colors.textSecondary },
               ]}
             >
-              {SLIDES[currentIdx].description}
+              {t(SLIDES[currentIdx].description) || SLIDES[currentIdx].description}
             </Text>
           </Animated.View>
 
-          {/* Incoming Text */}
           {nextIdx !== null && (
             <Animated.View
               style={[
@@ -207,7 +205,7 @@ export function OnboardingView({ onComplete }: { onComplete: () => void }) {
                   { fontSize: fonts.header, color: colors.textPrimary },
                 ]}
               >
-                {SLIDES[nextIdx].title}
+                {t(SLIDES[nextIdx].title) || SLIDES[nextIdx].title}
               </Text>
               <Text
                 style={[
@@ -215,13 +213,12 @@ export function OnboardingView({ onComplete }: { onComplete: () => void }) {
                   { fontSize: fonts.body, color: colors.textSecondary },
                 ]}
               >
-                {SLIDES[nextIdx].description}
+                {t(SLIDES[nextIdx].description) || SLIDES[nextIdx].description}
               </Text>
             </Animated.View>
           )}
         </View>
 
-        {/* ─── Footer Action Row ─── */}
         <View style={styles.actionRow}>
           <View style={styles.dotsPillGroup}>
             {SLIDES.map((_, i) => {
@@ -253,7 +250,9 @@ export function OnboardingView({ onComplete }: { onComplete: () => void }) {
             disabled={isAnimating}
           >
             <Text style={[styles.continueBtnText, { fontSize: fonts.body }]}>
-              {currentIdx === SLIDES.length - 1 ? 'Get Started' : 'Continue'}
+              {currentIdx === SLIDES.length - 1
+                ? t('Get Started') || 'Get Started'
+                : t('Continue') || 'Continue'}
             </Text>
             <Text style={styles.arrowIcon}>→</Text>
           </TouchableOpacity>
@@ -295,11 +294,6 @@ const styles = StyleSheet.create({
     width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  slideImage: {
-    width: IMAGE_SIZE,
-    height: IMAGE_SIZE,
-    borderRadius: 24,
   },
   textAndActionContainer: {
     paddingBottom: 16,

@@ -1,21 +1,28 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
   Text,
   View,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ChevronLeft } from 'lucide-react-native';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
+import { StorageService } from '@/services/storage';
+import { apiService } from '@/services/apiService';
+import { UserPreferences } from '@/types';
+
+const STORAGE_KEY = '@aura_notification_prefs';
 
 interface NotificationOption {
   id: string;
   title: string;
   subtitle: string;
-  initialValue: boolean;
+  defaultEnabled: boolean;
 }
 
 const NOTIFICATION_OPTIONS: NotificationOption[] = [
@@ -23,56 +30,96 @@ const NOTIFICATION_OPTIONS: NotificationOption[] = [
     id: 'daily_checkin',
     title: 'Daily Check-in',
     subtitle: 'Morning reminder to log your mood',
-    initialValue: true,
+    defaultEnabled: true,
   },
   {
     id: 'mood_reminders',
     title: 'Mood Reminders',
     subtitle: 'Gentle nudges throughout the day',
-    initialValue: true,
+    defaultEnabled: true,
   },
   {
     id: 'achievements',
     title: 'Achievements',
     subtitle: 'Celebrate your milestones',
-    initialValue: true,
+    defaultEnabled: true,
   },
   {
     id: 'weekly_insights',
     title: 'Weekly Insights',
     subtitle: 'Summary of your emotional patterns',
-    initialValue: false,
+    defaultEnabled: false,
   },
   {
     id: 'meditation_reminder',
     title: 'Meditation Reminder',
     subtitle: 'Daily mindfulness nudge',
-    initialValue: false,
+    defaultEnabled: false,
   },
   {
     id: 'streak_alerts',
     title: 'Streak Alerts',
     subtitle: 'Keep your journaling streak alive',
-    initialValue: true,
+    defaultEnabled: true,
   },
 ];
 
+const DEFAULT_PREFS: Record<string, boolean> = NOTIFICATION_OPTIONS.reduce(
+  (acc, curr) => ({ ...acc, [curr.id]: curr.defaultEnabled }),
+  {}
+);
+
 export function NotificationsView({ onBack }: { onBack: () => void }) {
   const { colors, fonts, accentColor } = useAppTheme();
-  const [toggles, setToggles] = useState<Record<string, boolean>>(
-    NOTIFICATION_OPTIONS.reduce(
-      (acc, curr) => ({ ...acc, [curr.id]: curr.initialValue }),
-      {}
-    )
-  );
+  const { t, language } = useLanguage();
+  const [toggles, setToggles] = useState<Record<string, boolean>>(DEFAULT_PREFS);
+
+  useEffect(() => {
+    AsyncStorage.getItem(STORAGE_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          setToggles((prev) => ({ ...prev, ...parsed }));
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const handleToggle = (id: string) => {
-    setToggles((prev) => ({ ...prev, [id]: !prev[id] }));
+    setToggles((prev) => {
+      const next = { ...prev, [id]: !prev[id] };
+      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+
+      const anyReminderEnabled =
+        Boolean(next.daily_checkin) || Boolean(next.mood_reminders);
+
+      StorageService.getProfile()
+        .then(async (profile) => {
+          const mergedPrefs: UserPreferences = {
+            theme: profile.preferences?.theme || 'dark',
+            accentColor: profile.preferences?.accentColor || accentColor,
+            fontSize: profile.preferences?.fontSize || 'medium',
+            language: profile.preferences?.language || language,
+            dailyReminders: anyReminderEnabled,
+            hapticFeedback: profile.preferences?.hapticFeedback ?? true,
+          };
+          await StorageService.saveProfile({ ...profile, preferences: mergedPrefs });
+          if (profile.id) {
+            await apiService.updateProfile(profile.id, { preferences: mergedPrefs });
+          }
+        })
+        .catch(() => {});
+
+      return next;
+    });
   };
 
   return (
-    <SafeAreaView style={[styles.safeContainer, { backgroundColor: colors.background }]}>
-      {/* Header */}
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.safeContainer, { backgroundColor: colors.background }]}
+    >
       <View style={styles.navBar}>
         <TouchableOpacity
           style={[styles.backButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
@@ -82,11 +129,10 @@ export function NotificationsView({ onBack }: { onBack: () => void }) {
           <ChevronLeft size={20} color={colors.textPrimary} />
         </TouchableOpacity>
         <Text style={[styles.navTitle, { fontSize: fonts.title, color: colors.textPrimary }]}>
-          Notifications
+          {t('Notifications') || 'Notifications'}
         </Text>
       </View>
 
-      {/* Notifications List */}
       <ScrollView
         style={styles.scrollArea}
         contentContainerStyle={styles.scrollContent}
@@ -95,7 +141,7 @@ export function NotificationsView({ onBack }: { onBack: () => void }) {
         <View style={[styles.cardGroup, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           {NOTIFICATION_OPTIONS.map((item, index) => {
             const isLast = index === NOTIFICATION_OPTIONS.length - 1;
-            const isEnabled = toggles[item.id];
+            const isEnabled = Boolean(toggles[item.id]);
 
             return (
               <View
@@ -107,18 +153,16 @@ export function NotificationsView({ onBack }: { onBack: () => void }) {
               >
                 <View style={styles.textContainer}>
                   <Text style={[styles.titleText, { fontSize: fonts.body, color: colors.textPrimary }]}>
-                    {item.title}
+                    {t(item.title) || item.title}
                   </Text>
                   <Text style={[styles.subtitleText, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-                    {item.subtitle}
+                    {t(item.subtitle) || item.subtitle}
                   </Text>
                 </View>
 
-                {/* Custom smooth toggle */}
                 <ToggleSwitch
                   value={isEnabled}
                   onToggle={() => handleToggle(item.id)}
-                  
                 />
               </View>
             );

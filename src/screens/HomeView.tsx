@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   StyleSheet,
   Text,
@@ -6,8 +6,8 @@ import {
   ScrollView,
   TouchableOpacity,
   Dimensions,
-  Platform,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Path, Defs, LinearGradient, Stop } from 'react-native-svg';
 import {
   MessageSquare,
@@ -20,12 +20,35 @@ import {
 } from 'lucide-react-native';
 import { GlowingOrb } from '@/components/common/GlowingOrb';
 import { ScreenState } from '@/types';
+import { StorageService, DEFAULT_PROFILE } from '@/services/storage';
+import { apiService } from '@/services/apiService';
 import { useLanguage } from '@/context/LanguageContext';
 import { useAppTheme } from '@/context/ThemeContext';
 
 const { width } = Dimensions.get('window');
 const EMOTION_GAP = 8;
 const EMOTION_WIDTH = (width - 40 - EMOTION_GAP * 3) / 4;
+
+const MOOD_LOGS_KEY = '@aura_mood_logs';
+const INBOX_STORAGE_KEY = '@aura_notification_inbox';
+
+export interface MoodLogEntry {
+  emotion: string;
+  score: number;
+  timestamp: string;
+}
+
+export const EMOTION_SCORES: Record<string, number> = {
+  Loved: 9.4,
+  Happy: 9.0,
+  Grateful: 8.8,
+  Calm: 8.0,
+  Tired: 6.0,
+  Confused: 5.6,
+  Anxious: 4.6,
+  Sad: 4.0,
+  Angry: 3.5,
+};
 
 interface EmotionItem {
   id: string;
@@ -50,21 +73,155 @@ interface HomeViewProps {
   userName?: string;
   streak?: number;
   selectedEmotion: string | null;
-  hasUnreadNotifications?: boolean;
   onSelectEmotion: (emotion: string) => void;
   onNavigate: (screen: ScreenState | 'notifications') => void;
 }
 
+function getLast7DayLabels(): { key: string; label: string }[] {
+  const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const result: { key: string; label: string }[] = [];
+  const now = new Date();
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(now);
+    d.setDate(now.getDate() - i);
+    result.push({
+      key: d.toISOString().slice(0, 10),
+      label: days[d.getDay()],
+    });
+  }
+  return result;
+}
+
+function buildSmoothWavePath(scores: number[]): { linePath: string; areaPath: string } {
+  const xs = [0, 50, 100, 150, 200, 250, 300];
+  const points = scores.map((score, i) => {
+    const clamped = Math.max(1, Math.min(10, score));
+    const y = Math.round(42 - ((clamped - 1) / 9) * 34);
+    return { x: xs[i], y };
+  });
+
+  const linePath = points.reduce((acc, pt, idx, arr) => {
+    if (idx === 0) return `M ${pt.x} ${pt.y}`;
+    const prev = arr[idx - 1];
+    const midX = (prev.x + pt.x) / 2;
+    return `${acc} C ${midX} ${prev.y}, ${midX} ${pt.y}, ${pt.x} ${pt.y}`;
+  }, '');
+
+  return {
+    linePath,
+    areaPath: `${linePath} L 300 48 L 0 48 Z`,
+  };
+}
+
 export function HomeView({
-  userName = 'Tanmay',
-  streak = 14,
-  selectedEmotion = 'Sad',
-  hasUnreadNotifications = true,
+  userName = DEFAULT_PROFILE.name,
+  streak = DEFAULT_PROFILE.streak ?? 0,
+  selectedEmotion,
   onSelectEmotion,
   onNavigate,
 }: HomeViewProps) {
   const { t } = useLanguage();
   const { colors, fonts, accentColor } = useAppTheme();
+
+  const [moodLogs, setMoodLogs] = useState<MoodLogEntry[]>([]);
+  const [hasUnreadNotifications, setHasUnreadNotifications] = useState(false);
+
+  const loadDynamicSummary = useCallback(async () => {
+    try {
+      const [rawLogs, storedJournals, rawInbox] = await Promise.all([
+        AsyncStorage.getItem(MOOD_LOGS_KEY),
+        StorageService.getJournals(),
+        AsyncStorage.getItem(INBOX_STORAGE_KEY),
+      ]);
+
+      const parsedLogs: MoodLogEntry[] = rawLogs ? JSON.parse(rawLogs) : [];
+      const journalLogs: MoodLogEntry[] = (storedJournals || []).map((j) => ({
+        emotion: j.mood || 'Calm',
+        score: EMOTION_SCORES[j.mood] ?? 7.0,
+        timestamp: j.createdAt || j.date || new Date().toISOString(),
+      }));
+
+      setMoodLogs([...parsedLogs, ...journalLogs]);
+
+      if (rawInbox) {
+        const inbox = JSON.parse(rawInbox);
+        if (Array.isArray(inbox)) {
+          setHasUnreadNotifications(inbox.some((item: any) => Boolean(item.unread)));
+        }
+      } else {
+        setHasUnreadNotifications(true);
+      }
+    } catch {
+      // Retain empty state offline
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDynamicSummary();
+  }, [loadDynamicSummary]);
+
+  const handleEmotionPress = async (emotionId: string) => {
+    onSelectEmotion(emotionId);
+    await StorageService.saveSelectedEmotion(emotionId);
+
+    const newEntry: MoodLogEntry = {
+      emotion: emotionId,
+      score: EMOTION_SCORES[emotionId] ?? 7.0,
+      timestamp: new Date().toISOString(),
+    };
+
+    try {
+      const raw = await AsyncStorage.getItem(MOOD_LOGS_KEY);
+      const existing: MoodLogEntry[] = raw ? JSON.parse(raw) : [];
+      const updated = [newEntry, ...existing].slice(0, 200);
+      await AsyncStorage.setItem(MOOD_LOGS_KEY, JSON.stringify(updated));
+      setMoodLogs((prev) => [newEntry, ...prev]);
+    } catch {
+      // Ignore storage error
+    }
+
+    apiService.logActivity('mood', `Checked in feeling ${emotionId}`, { mood: emotionId });
+  };
+
+  const hour = new Date().getHours();
+  const greetingText =
+    hour < 12
+      ? t('Good morning') || 'Good morning'
+      : hour < 17
+        ? t('Good afternoon') || 'Good afternoon'
+        : t('Good evening') || 'Good evening';
+
+  const displayName = userName && userName !== 'User' ? userName : t('Friend') || 'Friend';
+
+  const daySlots = getLast7DayLabels();
+  const dailyScores = daySlots.map((slot) => {
+    const matches = moodLogs.filter((l) => String(l.timestamp).startsWith(slot.key));
+    if (matches.length === 0) return null;
+    const sum = matches.reduce((acc, m) => acc + m.score, 0);
+    return sum / matches.length;
+  });
+
+  const validScores = dailyScores.filter((s): s is number => s !== null);
+  const computedAvgMood =
+    validScores.length > 0
+      ? (validScores.reduce((a, b) => a + b, 0) / validScores.length).toFixed(1)
+      : '—';
+
+  const baselineScore = validScores.length > 0 ? Number(computedAvgMood) : 5.5;
+  const chartScores = dailyScores.map((s) => (s !== null ? s : baselineScore));
+  const { linePath, areaPath } = buildSmoothWavePath(chartScores);
+
+  const firstHalf = validScores.slice(0, Math.ceil(validScores.length / 2));
+  const secondHalf = validScores.slice(Math.ceil(validScores.length / 2));
+  const firstAvg = firstHalf.length ? firstHalf.reduce((a, b) => a + b, 0) / firstHalf.length : 0;
+  const secondAvg = secondHalf.length ? secondHalf.reduce((a, b) => a + b, 0) / secondHalf.length : 0;
+
+  const trendLabel =
+    validScores.length === 0
+      ? t('log mood to track') || 'log mood to track'
+      : secondAvg >= firstAvg
+        ? t('better this week') || '↑ trending positive'
+        : t('steady check-ins') || '• steady check-ins';
 
   return (
     <ScrollView
@@ -72,21 +229,19 @@ export function HomeView({
       contentContainerStyle={styles.scrollContent}
       showsVerticalScrollIndicator={false}
     >
-      {/* ─── Top Header: Greeting, User Name & Notification Bell ─── */}
       <View style={styles.topHeader}>
         <View style={styles.greetingContainer}>
           <Text style={[styles.subGreetingText, { fontSize: fonts.caption + 2, color: colors.textSecondary }]}>
-            Good morning
+            {greetingText}
           </Text>
           <View style={styles.nameRow}>
             <Text style={[styles.userNameText, { fontSize: fonts.header, color: colors.textPrimary }]}>
-              {userName}
+              {displayName}
             </Text>
             <Text style={styles.waveEmoji}>👋</Text>
           </View>
         </View>
 
-        {/* Notification Bell Button */}
         <TouchableOpacity
           style={[
             styles.bellButton,
@@ -102,17 +257,14 @@ export function HomeView({
         </TouchableOpacity>
       </View>
 
-      {/* ─── Center Glowing Orb ─── */}
       <View style={styles.orbCenterContainer}>
         <GlowingOrb size={68} />
       </View>
 
-      {/* ─── Question ─── */}
       <Text style={[styles.questionText, { fontSize: fonts.body, color: colors.textSecondary }]}>
-        {t('how_feeling')}
+        {t('how_feeling') || 'How are you feeling right now?'}
       </Text>
 
-      {/* ─── 4x2 Emotions Grid ─── */}
       <View style={styles.emotionsGrid}>
         {EMOTIONS.map((item) => {
           const isSelected = selectedEmotion === item.id;
@@ -120,7 +272,7 @@ export function HomeView({
             <TouchableOpacity
               key={item.id}
               activeOpacity={0.75}
-              onPress={() => onSelectEmotion(item.id)}
+              onPress={() => handleEmotionPress(item.id)}
               style={[
                 styles.emotionCard,
                 { backgroundColor: colors.surface, borderColor: colors.border },
@@ -139,16 +291,15 @@ export function HomeView({
                   isSelected && { fontWeight: '700' },
                 ]}
               >
-                {t(item.labelKey)}
+                {t(item.labelKey) || item.id}
               </Text>
             </TouchableOpacity>
           );
         })}
       </View>
 
-      {/* ─── Quick Actions ─── */}
       <Text style={[styles.sectionTitle, { fontSize: fonts.caption, color: colors.textMuted }]}>
-        {t('quick_actions')}
+        {t('quick_actions') || 'QUICK ACTIONS'}
       </Text>
       <View style={styles.quickActionsRow}>
         <TouchableOpacity
@@ -157,7 +308,9 @@ export function HomeView({
           activeOpacity={0.8}
         >
           <MessageSquare size={18} color="#FFFFFF" />
-          <Text style={[styles.actionBtnText, { fontSize: fonts.caption }]}>{t('action_chat')}</Text>
+          <Text style={[styles.actionBtnText, { fontSize: fonts.caption }]}>
+            {t('action_chat') || 'Chat'}
+          </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -166,7 +319,9 @@ export function HomeView({
           activeOpacity={0.8}
         >
           <Mic size={18} color="#FFFFFF" />
-          <Text style={[styles.actionBtnText, { fontSize: fonts.caption }]}>{t('action_talk')}</Text>
+          <Text style={[styles.actionBtnText, { fontSize: fonts.caption }]}>
+            {t('action_talk') || 'Talk'}
+          </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -175,7 +330,9 @@ export function HomeView({
           activeOpacity={0.8}
         >
           <BookOpen size={18} color="#FFFFFF" />
-          <Text style={[styles.actionBtnText, { fontSize: fonts.caption }]}>{t('action_journal')}</Text>
+          <Text style={[styles.actionBtnText, { fontSize: fonts.caption }]}>
+            {t('action_journal') || 'Journal'}
+          </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -184,22 +341,25 @@ export function HomeView({
           activeOpacity={0.8}
         >
           <Wind size={18} color="#FFFFFF" />
-          <Text style={[styles.actionBtnText, { fontSize: fonts.caption }]}>{t('action_meditate')}</Text>
+          <Text style={[styles.actionBtnText, { fontSize: fonts.caption }]}>
+            {t('action_meditate') || 'Meditate'}
+          </Text>
         </TouchableOpacity>
       </View>
 
-      {/* ─── 2 Metric Stat Cards ─── */}
       <View style={styles.statsTwoColumnRow}>
         <View style={[styles.statCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={styles.statCardHeader}>
             <Flame size={15} color="#FBBF24" />
             <Text style={[styles.statCardTitle, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-              {t('streak')}
+              {t('streak') || 'Streak'}
             </Text>
           </View>
-          <Text style={[styles.statCardNumber, { fontSize: fonts.header, color: colors.textPrimary }]}>{streak}</Text>
-          <Text style={[styles.statCardSub, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>
-            {t('days_in_row')}
+          <Text style={[styles.statCardNumber, { fontSize: fonts.header, color: colors.textPrimary }]}>
+            {streak}
+          </Text>
+          <Text style={[styles.statCardSub, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>
+            {t('days_in_row') || 'days in a row'}
           </Text>
         </View>
 
@@ -207,22 +367,35 @@ export function HomeView({
           <View style={styles.statCardHeader}>
             <TrendingUp size={15} color="#34D399" />
             <Text style={[styles.statCardTitle, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-              {t('avg_mood')}
+              {t('avg_mood') || 'Avg Mood'}
             </Text>
           </View>
-          <Text style={[styles.statCardNumber, { fontSize: fonts.header, color: colors.textPrimary }]}>7.8</Text>
-          <Text style={[styles.statCardTrend, { fontSize: fonts.caption - 1 }]}>{t('better_this_week')}</Text>
+          <Text style={[styles.statCardNumber, { fontSize: fonts.header, color: colors.textPrimary }]}>
+            {computedAvgMood}
+          </Text>
+          <Text
+            style={[
+              styles.statCardTrend,
+              {
+                fontSize: Math.max(10, fonts.caption - 1),
+                color: validScores.length > 0 ? '#34D399' : colors.textMuted,
+              },
+            ]}
+          >
+            {trendLabel}
+          </Text>
         </View>
       </View>
 
-      {/* ─── Weekly Summary Card ─── */}
       <View style={[styles.summaryCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <View style={styles.summaryHeaderRow}>
           <Text style={[styles.summaryTitle, { fontSize: fonts.body, color: colors.textPrimary }]}>
-            {t('weekly_summary')}
+            {t('weekly_summary') || 'Weekly Summary'}
           </Text>
           <TouchableOpacity onPress={() => onNavigate('insights')} activeOpacity={0.7}>
-            <Text style={[styles.viewAllText, { fontSize: fonts.caption, color: accentColor }]}>{t('view_all')}</Text>
+            <Text style={[styles.viewAllText, { fontSize: fonts.caption, color: accentColor }]}>
+              {t('view_all') || 'View all'}
+            </Text>
           </TouchableOpacity>
         </View>
 
@@ -234,22 +407,17 @@ export function HomeView({
                 <Stop offset="100%" stopColor={accentColor} stopOpacity="0.0" />
               </LinearGradient>
             </Defs>
-            <Path
-              d="M 0 32 Q 50 34, 90 20 T 180 18 T 260 26 L 300 24 L 300 48 L 0 48 Z"
-              fill="url(#waveGlow)"
-            />
-            <Path
-              d="M 0 32 Q 50 34, 90 20 T 180 18 T 260 26 L 300 24"
-              fill="none"
-              stroke={accentColor}
-              strokeWidth="2.5"
-            />
+            <Path d={areaPath} fill="url(#waveGlow)" />
+            <Path d={linePath} fill="none" stroke={accentColor} strokeWidth="2.5" />
           </Svg>
 
           <View style={styles.summaryDaysRow}>
-            {['Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day) => (
-              <Text key={day} style={[styles.summaryDayText, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>
-                {day}
+            {daySlots.map((slot) => (
+              <Text
+                key={slot.key}
+                style={[styles.summaryDayText, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}
+              >
+                {t(slot.label) || slot.label}
               </Text>
             ))}
           </View>
@@ -265,7 +433,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: 20,
-    paddingTop: Platform.OS === 'ios' ? 54 : 16,
+    paddingTop: 12,
     paddingBottom: 110,
   },
   topHeader: {
@@ -391,7 +559,6 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   statCardTrend: {
-    color: '#34D399',
     fontWeight: '600',
   },
   summaryCard: {

@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useRef } from "react";
-import { StyleSheet, View, SafeAreaView } from "react-native";
-import { Colors } from "@/constants/colors";
+import { StyleSheet, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { ScreenState, JournalRecord, UserProfileData } from "@/types";
 import { StorageService, DEFAULT_PROFILE } from "@/services/storage";
 import { apiService } from "@/services/apiService";
 import { BottomNavDock } from "@/components/common/BottomNavDock";
-import { LanguageProvider } from "@/context/LanguageContext";
+import { useAppTheme } from "@/context/ThemeContext";
+import { LanguageProvider, useLanguage } from "@/context/LanguageContext";
 import { ScreenTransition } from "@/components/common/ScreenTransition";
 
 // Core Navigation Screens
@@ -34,7 +35,6 @@ import { SubscriptionView } from "@/screens/profile/SubscriptionView";
 import { HelpView } from "@/screens/profile/HelpView";
 import { AboutView } from "@/screens/profile/AboutView";
 import { TermsView } from "@/screens/profile/TermsView";
-import { VoiceModalView } from "@/screens/modals/VoiceModalView";
 
 function hasCompletedOnboarding(data?: {
   onboardingCompleted?: boolean;
@@ -51,10 +51,12 @@ function hasCompletedOnboarding(data?: {
 }
 
 function MainNavigator() {
+  const { colors, hydratePreferences } = useAppTheme();
+  const { hydrateLanguage } = useLanguage();
+
   const [phase, setPhase] = useState<ScreenState>("splash");
   const [subscriptionReturnPhase, setSubscriptionReturnPhase] = useState<ScreenState>("profile");
-  const [selectedEmotion, setSelectedEmotion] = useState<string | null>("Happy");
-  const [showVoiceModal, setShowVoiceModal] = useState<boolean>(false);
+  const [selectedEmotion, setSelectedEmotion] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfileData>(DEFAULT_PROFILE);
   const [journals, setJournals] = useState<JournalRecord[]>([]);
@@ -72,7 +74,6 @@ function MainNavigator() {
         setUserId(storedProfile.id);
         updateProfileState(storedProfile);
 
-        // Refresh latest credit balance & profile from MongoDB in the background
         const token = await apiService.getToken();
         if (token) {
           apiService
@@ -100,6 +101,11 @@ function MainNavigator() {
                 };
                 updateProfileState(synced);
                 StorageService.saveProfile(synced);
+
+                if (res.user.preferences) {
+                  hydratePreferences(res.user.preferences);
+                  hydrateLanguage(res.user.preferences.language);
+                }
               }
             })
             .catch(() => {
@@ -108,9 +114,20 @@ function MainNavigator() {
         }
       }
 
-      const storedJournals = await StorageService.getJournals();
+      const [storedEmotion, storedJournals] = await Promise.all([
+        StorageService.getSelectedEmotion(),
+        StorageService.getJournals(),
+      ]);
+
+      if (storedEmotion) {
+        setSelectedEmotion(storedEmotion);
+      }
+
       if (storedJournals) {
         setJournals(storedJournals);
+        if (!storedEmotion && storedJournals.length > 0 && !selectedEmotion) {
+          setSelectedEmotion(storedJournals[0].mood || null);
+        }
       }
     } catch {
       // Retain defaults if offline
@@ -136,13 +153,12 @@ function MainNavigator() {
     if (dbId) setUserId(dbId);
 
     const isComplete = hasCompletedOnboarding(userData);
-    const resolvedName = userData?.fullName || profileRef.current.name;
 
     const updated: UserProfileData = {
       ...profileRef.current,
       id: dbId || profileRef.current.id,
       email: userData?.email || profileRef.current.email,
-      name: resolvedName,
+      name: userData?.fullName || profileRef.current.name,
       gender: userData?.gender || profileRef.current.gender,
       avatarUrl: userData?.avatarUrl || profileRef.current.avatarUrl,
       dateOfBirth: userData?.dateOfBirth || profileRef.current.dateOfBirth,
@@ -151,14 +167,17 @@ function MainNavigator() {
       credits:
         typeof userData?.credits === "number"
           ? userData.credits
-          : profileRef.current.credits ?? 20,
+          : profileRef.current.credits,
       streak: userData?.streak ?? profileRef.current.streak,
       isPremium: userData?.subscription?.isPro ?? profileRef.current.isPremium,
     };
     updateProfileState(updated);
     StorageService.saveProfile(updated);
 
-    apiService.logActivity("login", `${resolvedName || "Aura Member"} signed in`);
+    if (userData?.preferences) {
+      hydratePreferences(userData.preferences);
+      hydrateLanguage(userData.preferences.language);
+    }
 
     setPhase(isComplete ? "home" : "name-setup");
   };
@@ -197,7 +216,7 @@ function MainNavigator() {
         await apiService.updateProfile(activeUserId, {
           gender,
           onboardingCompleted: true,
-        } as any);
+        });
       } catch (err) {
         console.warn("Backend gender sync error:", err);
       }
@@ -206,27 +225,16 @@ function MainNavigator() {
     setPhase("home");
   };
 
-  // Emit mood check-in events to the live web console feed
-  const handleSelectEmotion = (emotion: string | null) => {
-    setSelectedEmotion(emotion);
-    if (emotion) {
-      apiService.logActivity("mood", `Selected mood: ${emotion}`, { mood: emotion });
-    }
+  const handleSignOut = () => {
+    setUserId(null);
+    updateProfileState(DEFAULT_PROFILE);
+    setSelectedEmotion(null);
+    setJournals([]);
   };
 
-  // Emit live voice & meditation session events when navigating
   const handleNavigate = (screen: ScreenState) => {
     if (screen === "subscription") {
       setSubscriptionReturnPhase("profile");
-    }
-    if (screen === "voice" && phase !== "voice") {
-      apiService.logActivity("voice", "Started a live voice assistant session", {
-        mood: selectedEmotion || "Calm",
-      });
-    } else if (screen === "meditate" && phase !== "meditate") {
-      apiService.logActivity("meditate", "Started a guided meditation session", {
-        mood: selectedEmotion || "Calm",
-      });
     }
     setPhase(screen);
   };
@@ -241,7 +249,10 @@ function MainNavigator() {
   ].includes(phase);
 
   return (
-    <SafeAreaView style={styles.canvasContainer}>
+    <SafeAreaView
+      style={[styles.canvasContainer, { backgroundColor: colors.background }]}
+      edges={["top", "left", "right"]}
+    >
       <View style={{ flex: 1 }}>
         <ScreenTransition screenKey={phase}>
           {/* Onboarding Sequence */}
@@ -273,6 +284,7 @@ function MainNavigator() {
               initialName={
                 profile.name === "User" || profile.name === "Aura Member" ? "" : profile.name
               }
+              initialBirthday={profile.dateOfBirth}
               onBack={() => setPhase("auth")}
               onNext={handleNameComplete}
             />
@@ -289,13 +301,16 @@ function MainNavigator() {
             <HomeView
               userName={profile.name}
               selectedEmotion={selectedEmotion}
-              onSelectEmotion={handleSelectEmotion}
+              onSelectEmotion={(emotion) => {
+                setSelectedEmotion(emotion);
+                StorageService.saveSelectedEmotion(emotion);
+              }}
               streak={profile.streak}
               onNavigate={(screen) => {
                 if (screen === "notifications") {
-                  setPhase("notification-inbox" as ScreenState);
+                  setPhase("notification-inbox");
                 } else {
-                  handleNavigate(screen as ScreenState);
+                  handleNavigate(screen);
                 }
               }}
             />
@@ -312,17 +327,26 @@ function MainNavigator() {
             />
           )}
           {phase === "journal" && (
-            <JournalView journals={journals} onRefreshJournals={loadData} />
+            <JournalView
+              journals={journals}
+              initialMood={selectedEmotion}
+              onRefreshJournals={loadData}
+            />
           )}
           {phase === "insights" && <InsightsView />}
           {phase === "profile" && (
-            <ProfileView profile={profile} onNavigate={handleNavigate} />
+            <ProfileView
+              profile={profile}
+              onNavigate={handleNavigate}
+              onSignOut={handleSignOut}
+            />
           )}
           {phase === "voice" && (
             <VoiceCallView
               onBack={() => setPhase("home")}
               onNavigate={handleNavigate}
-              detectedMood={`${selectedEmotion || "Calm"} detected`}
+              detectedMood={selectedEmotion ? `${selectedEmotion} detected` : "Ready to listen"}
+              onCreditsChange={handleCreditsChange}
             />
           )}
 
@@ -369,10 +393,6 @@ function MainNavigator() {
         </ScreenTransition>
       </View>
 
-      {showVoiceModal && (
-        <VoiceModalView onClose={() => setShowVoiceModal(false)} />
-      )}
-
       {isMainTab && (
         <BottomNavDock activeScreen={phase} onNavigate={handleNavigate} />
       )}
@@ -391,6 +411,5 @@ export default function Index() {
 const styles = StyleSheet.create({
   canvasContainer: {
     flex: 1,
-    backgroundColor: Colors.background,
   },
 });

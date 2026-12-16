@@ -4,30 +4,42 @@ import {
   Text,
   View,
   TouchableOpacity,
-  SafeAreaView,
   ScrollView,
   Linking,
-  Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import Constants from 'expo-constants';
 import { ScreenState } from '@/types';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
+
+const LIVE_BASE_URL = 'https://aura-mobile-pi.vercel.app';
 
 interface AboutViewProps {
   onBack?: () => void;
   onNavigate?: (screen: ScreenState) => void;
 }
 
-export function AboutView({ onBack }: AboutViewProps) {
+export function AboutView({ onBack, onNavigate }: AboutViewProps) {
   const { colors, fonts, accentColor } = useAppTheme();
+  const { t } = useLanguage();
+
+  const appVersion = Constants.expoConfig?.version || '1.0.0';
+  const runtimeVersion =
+    typeof Constants.expoConfig?.runtimeVersion === 'string'
+      ? Constants.expoConfig.runtimeVersion
+      : String(new Date().getFullYear());
 
   const handleOpenLink = (url: string) => {
     Linking.openURL(url).catch(() => {});
   };
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
-      {/* Top Header */}
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.safeArea, { backgroundColor: colors.background }]}
+    >
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <TouchableOpacity
           onPress={onBack}
@@ -37,7 +49,7 @@ export function AboutView({ onBack }: AboutViewProps) {
           <Ionicons name="chevron-back" size={20} color={colors.textPrimary} />
         </TouchableOpacity>
         <Text style={[styles.headerTitle, { color: colors.textPrimary, fontSize: fonts.subheading }]}>
-          About Aura
+          {t('About Aura') || 'About Aura'}
         </Text>
         <View style={styles.placeholder} />
       </View>
@@ -46,7 +58,6 @@ export function AboutView({ onBack }: AboutViewProps) {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* App Hero Badge */}
         <View style={styles.heroSection}>
           <View
             style={[
@@ -60,30 +71,31 @@ export function AboutView({ onBack }: AboutViewProps) {
             Aura
           </Text>
           <Text style={[styles.appVersion, { color: colors.textMuted, fontSize: fonts.caption }]}>
-            Version 1.0.0 • Build 2026.1
+            {t('Version') || 'Version'} {appVersion} • {runtimeVersion}
           </Text>
         </View>
 
-        {/* Mission Card */}
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <Text style={[styles.cardTitle, { color: colors.textPrimary, fontSize: fonts.subheading }]}>
-            Our Mission
+            {t('Our Mission') || 'Our Mission'}
           </Text>
           <Text style={[styles.cardBody, { color: colors.textSecondary, fontSize: fonts.body }]}>
-            Aura is designed to provide a calm sanctuary for emotional clarity, mindful reflection, and personal growth. Powered by empathetic AI coaching and secure journaling, Aura helps you understand your emotional patterns one day at a time.
+            {t(
+              'Aura is designed to provide a calm sanctuary for emotional clarity, mindful reflection, and personal growth. Powered by empathetic AI coaching and secure journaling, Aura helps you understand your emotional patterns one day at a time.'
+            ) ||
+              'Aura is designed to provide a calm sanctuary for emotional clarity, mindful reflection, and personal growth. Powered by empathetic AI coaching and secure journaling, Aura helps you understand your emotional patterns one day at a time.'}
           </Text>
         </View>
 
-        {/* Links Section */}
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border, marginTop: 16 }]}>
           <TouchableOpacity
             style={styles.linkRow}
-            onPress={() => handleOpenLink('https://aura.ai/privacy')}
+            onPress={() => handleOpenLink(`${LIVE_BASE_URL}/privacy`)}
             activeOpacity={0.7}
           >
             <Ionicons name="shield-checkmark-outline" size={20} color={accentColor} />
             <Text style={[styles.linkText, { color: colors.textPrimary, fontSize: fonts.body }]}>
-              Privacy Architecture
+              {t('Privacy Policy') || 'Privacy Policy'}
             </Text>
             <Ionicons name="open-outline" size={16} color={colors.textMuted} />
           </TouchableOpacity>
@@ -92,33 +104,35 @@ export function AboutView({ onBack }: AboutViewProps) {
 
           <TouchableOpacity
             style={styles.linkRow}
-            onPress={() => handleOpenLink('https://aura.ai/terms')}
+            onPress={() =>
+              onNavigate ? onNavigate('terms') : handleOpenLink(`${LIVE_BASE_URL}/terms`)
+            }
             activeOpacity={0.7}
           >
             <Ionicons name="document-text-outline" size={20} color={accentColor} />
             <Text style={[styles.linkText, { color: colors.textPrimary, fontSize: fonts.body }]}>
-              Terms of Service
+              {t('Terms of Service') || 'Terms of Service'}
             </Text>
-            <Ionicons name="open-outline" size={16} color={colors.textMuted} />
+            <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
           </TouchableOpacity>
 
           <View style={[styles.divider, { backgroundColor: colors.border }]} />
 
           <TouchableOpacity
             style={styles.linkRow}
-            onPress={() => handleOpenLink('https://aura.ai')}
+            onPress={() => handleOpenLink(LIVE_BASE_URL)}
             activeOpacity={0.7}
           >
             <Ionicons name="globe-outline" size={20} color={accentColor} />
             <Text style={[styles.linkText, { color: colors.textPrimary, fontSize: fonts.body }]}>
-              Official Website
+              {t('Aura Service Status') || 'Aura Service Status'}
             </Text>
             <Ionicons name="open-outline" size={16} color={colors.textMuted} />
           </TouchableOpacity>
         </View>
 
         <Text style={[styles.copyright, { color: colors.textMuted, fontSize: fonts.caption }]}>
-          © 2026 Aura Technologies. All rights reserved.
+          © {new Date().getFullYear()} Aura. All rights reserved.
         </Text>
       </ScrollView>
     </SafeAreaView>
@@ -134,8 +148,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 20,
-    paddingTop: Platform.OS === 'ios' ? 10 : 16,
-    paddingBottom: 14,
+    paddingVertical: 14,
     borderBottomWidth: 1,
   },
   backButton: {

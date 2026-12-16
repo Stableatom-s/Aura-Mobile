@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
   Text,
@@ -6,7 +6,9 @@ import {
   ScrollView,
   TouchableOpacity,
   Alert,
+  Image,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
   Moon,
@@ -15,7 +17,7 @@ import {
   Shield,
   Download,
   Trash2,
-  Lock,
+  Zap,
   HelpCircle,
   Info,
   FileText,
@@ -24,29 +26,63 @@ import {
   Check,
 } from 'lucide-react-native';
 import { ScreenState, UserProfileData } from '@/types';
+import { DEFAULT_PROFILE, StorageService } from '@/services/storage';
+import { apiService } from '@/services/apiService';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
 
 interface ProfileViewProps {
   profile?: UserProfileData;
   onNavigate: (screen: ScreenState) => void;
+  onSignOut?: () => void;
 }
 
-export function ProfileView({ profile, onNavigate }: ProfileViewProps) {
-  const { colors, fonts, accentColor, theme, fontSize } = useAppTheme();
+export function ProfileView({ profile, onNavigate, onSignOut }: ProfileViewProps) {
+  const { colors, fonts, accentColor, theme } = useAppTheme();
+  const { language, t } = useLanguage();
+  const [journalCount, setJournalCount] = useState<number>(profile?.memories ?? 0);
+
+  useEffect(() => {
+    StorageService.getJournals()
+      .then((list) => {
+        setJournalCount(Math.max(profile?.memories ?? 0, list.length));
+      })
+      .catch(() => {});
+  }, [profile?.memories]);
 
   const user = {
-    name: profile?.name || 'Tanmay',
+    name: profile?.name && profile.name !== 'User' ? profile.name : t('Aura Member') || 'Aura Member',
     email: profile?.email || '',
-    streak: profile?.streak ?? 0,
-    sessions: profile?.sessions ?? 0,
-    memories: profile?.memories ?? 0,
+    avatarUrl: profile?.avatarUrl,
+    streak: profile?.streak ?? DEFAULT_PROFILE.streak ?? 0,
+    sessions: Math.max(profile?.sessions ?? 0, journalCount),
+    memories: journalCount,
+    credits: profile?.credits ?? DEFAULT_PROFILE.credits ?? 0,
   };
 
   const handleSignOut = () => {
-    Alert.alert('Sign Out', 'Are you sure you want to sign out?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign Out', style: 'destructive', onPress: () => onNavigate('auth') },
-    ]);
+    Alert.alert(
+      t('Sign Out') || 'Sign Out',
+      t('Are you sure you want to sign out?') || 'Are you sure you want to sign out?',
+      [
+        { text: t('Cancel') || 'Cancel', style: 'cancel' },
+        {
+          text: t('Sign Out') || 'Sign Out',
+          style: 'destructive',
+          onPress: async () => {
+            await apiService.clearToken();
+            await StorageService.clearAllData();
+            await AsyncStorage.multiRemove([
+              '@aura_chat_messages',
+              '@aura_mood_logs',
+              '@aura_notification_inbox',
+            ]).catch(() => {});
+            onSignOut?.();
+            onNavigate('auth');
+          },
+        },
+      ]
+    );
   };
 
   return (
@@ -55,38 +91,58 @@ export function ProfileView({ profile, onNavigate }: ProfileViewProps) {
       contentContainerStyle={styles.scrollContent}
       showsVerticalScrollIndicator={false}
     >
-      {/* ─── Profile Header ─── */}
       <View style={styles.headerArea}>
         <View style={styles.avatarWrapper}>
-          <LinearGradient
-            colors={[accentColor, '#C084FC']}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={styles.avatarGradient}
-          >
-            <Text style={styles.avatarEmoji}>👱</Text>
-          </LinearGradient>
+          {user.avatarUrl ? (
+            <Image source={{ uri: user.avatarUrl }} style={styles.avatarImage} />
+          ) : (
+            <LinearGradient
+              colors={[accentColor, '#C084FC']}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={styles.avatarGradient}
+            >
+              <Text style={styles.avatarEmoji}>✨</Text>
+            </LinearGradient>
+          )}
           <View style={[styles.verifiedBadge, { borderColor: colors.background }]}>
             <Check size={11} color="#FFFFFF" strokeWidth={3} />
           </View>
         </View>
 
-        <Text style={[styles.userName, { fontSize: fonts.title, color: colors.textPrimary }]}>{user.name}</Text>
-        <Text style={[styles.userEmail, { fontSize: fonts.caption, color: colors.textMuted }]}>{user.email}</Text>
+        <Text style={[styles.userName, { fontSize: fonts.title, color: colors.textPrimary }]}>
+          {user.name}
+        </Text>
+        {Boolean(user.email) && (
+          <Text style={[styles.userEmail, { fontSize: fonts.caption, color: colors.textMuted }]}>
+            {user.email}
+          </Text>
+        )}
 
-        {/* 3 Metric Stats */}
         <View style={styles.statsRow}>
           <View style={styles.statBox}>
-            <Text style={[styles.statNumber, { fontSize: fonts.title, color: accentColor }]}>{user.streak}</Text>
-            <Text style={[styles.statLabel, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>Streak</Text>
+            <Text style={[styles.statNumber, { fontSize: fonts.title, color: accentColor }]}>
+              {user.streak}
+            </Text>
+            <Text style={[styles.statLabel, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>
+              {t('Streak') || 'Streak'}
+            </Text>
           </View>
           <View style={styles.statBox}>
-            <Text style={[styles.statNumber, { fontSize: fonts.title, color: accentColor }]}>{user.sessions}</Text>
-            <Text style={[styles.statLabel, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>Sessions</Text>
+            <Text style={[styles.statNumber, { fontSize: fonts.title, color: accentColor }]}>
+              {user.sessions}
+            </Text>
+            <Text style={[styles.statLabel, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>
+              {t('Sessions') || 'Sessions'}
+            </Text>
           </View>
           <View style={styles.statBox}>
-            <Text style={[styles.statNumber, { fontSize: fonts.title, color: accentColor }]}>{user.memories}</Text>
-            <Text style={[styles.statLabel, { fontSize: fonts.caption - 1, color: colors.textMuted }]}>Memories</Text>
+            <Text style={[styles.statNumber, { fontSize: fonts.title, color: accentColor }]}>
+              {user.memories}
+            </Text>
+            <Text style={[styles.statLabel, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>
+              {t('Memories') || 'Memories'}
+            </Text>
           </View>
         </View>
 
@@ -96,19 +152,22 @@ export function ProfileView({ profile, onNavigate }: ProfileViewProps) {
           style={styles.upgradeBtnWrapper}
         >
           <LinearGradient
-            colors={['#F59E0B', '#D97706']}
+            colors={[accentColor, '#7C3AED']}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 0 }}
             style={styles.upgradeGradient}
           >
-            <Text style={styles.starIcon}>★</Text>
-            <Text style={[styles.upgradeBtnText, { fontSize: fonts.body }]}>Upgrade to Premium</Text>
+            <Zap size={15} color="#FFFFFF" fill="#FFFFFF" />
+            <Text style={[styles.upgradeBtnText, { fontSize: fonts.body }]}>
+              {t('Aura Credits') || 'Aura Credits'} · {user.credits}
+            </Text>
           </LinearGradient>
         </TouchableOpacity>
       </View>
 
-      {/* ─── PREFERENCES ─── */}
-      <Text style={[styles.sectionTitle, { fontSize: fonts.caption, color: colors.textMuted }]}>PREFERENCES</Text>
+      <Text style={[styles.sectionTitle, { fontSize: fonts.caption, color: colors.textMuted }]}>
+        {t('PREFERENCES') || 'PREFERENCES'}
+      </Text>
       <View style={[styles.cardGroup, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <TouchableOpacity
           style={[styles.menuRow, { borderBottomColor: colors.border }]}
@@ -119,7 +178,9 @@ export function ProfileView({ profile, onNavigate }: ProfileViewProps) {
             <View style={[styles.iconSquare, { backgroundColor: colors.background }]}>
               <Moon size={16} color={colors.textSecondary} />
             </View>
-            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>Appearance</Text>
+            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>
+              {t('Appearance') || 'Appearance'}
+            </Text>
           </View>
           <View style={styles.menuRight}>
             <Text style={[styles.menuValue, { fontSize: fonts.caption, color: colors.textMuted }]}>
@@ -138,10 +199,14 @@ export function ProfileView({ profile, onNavigate }: ProfileViewProps) {
             <View style={[styles.iconSquare, { backgroundColor: colors.background }]}>
               <Globe size={16} color={colors.textSecondary} />
             </View>
-            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>Language</Text>
+            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>
+              {t('Language') || 'Language'}
+            </Text>
           </View>
           <View style={styles.menuRight}>
-            <Text style={[styles.menuValue, { fontSize: fonts.caption, color: colors.textMuted }]}>English</Text>
+            <Text style={[styles.menuValue, { fontSize: fonts.caption, color: colors.textMuted }]}>
+              {language.toUpperCase()}
+            </Text>
             <ChevronRight size={15} color={colors.textMuted} />
           </View>
         </TouchableOpacity>
@@ -155,17 +220,19 @@ export function ProfileView({ profile, onNavigate }: ProfileViewProps) {
             <View style={[styles.iconSquare, { backgroundColor: colors.background }]}>
               <Bell size={16} color={colors.textSecondary} />
             </View>
-            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>Notifications</Text>
+            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>
+              {t('Notifications') || 'Notifications'}
+            </Text>
           </View>
           <View style={styles.menuRight}>
-            <Text style={[styles.menuValue, { fontSize: fonts.caption, color: colors.textMuted }]}>On</Text>
             <ChevronRight size={15} color={colors.textMuted} />
           </View>
         </TouchableOpacity>
       </View>
 
-      {/* ─── PRIVACY ─── */}
-      <Text style={[styles.sectionTitle, { fontSize: fonts.caption, color: colors.textMuted }]}>PRIVACY</Text>
+      <Text style={[styles.sectionTitle, { fontSize: fonts.caption, color: colors.textMuted }]}>
+        {t('PRIVACY') || 'PRIVACY'}
+      </Text>
       <View style={[styles.cardGroup, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <TouchableOpacity
           style={[styles.menuRow, { borderBottomColor: colors.border }]}
@@ -176,7 +243,9 @@ export function ProfileView({ profile, onNavigate }: ProfileViewProps) {
             <View style={[styles.iconSquare, { backgroundColor: colors.background }]}>
               <Shield size={16} color={colors.textSecondary} />
             </View>
-            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>Privacy Settings</Text>
+            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>
+              {t('Privacy Settings') || 'Privacy Settings'}
+            </Text>
           </View>
           <ChevronRight size={15} color={colors.textMuted} />
         </TouchableOpacity>
@@ -190,7 +259,9 @@ export function ProfileView({ profile, onNavigate }: ProfileViewProps) {
             <View style={[styles.iconSquare, { backgroundColor: colors.background }]}>
               <Download size={16} color={colors.textSecondary} />
             </View>
-            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>Export Memories</Text>
+            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>
+              {t('Export Memories') || 'Export Memories'}
+            </Text>
           </View>
           <ChevronRight size={15} color={colors.textMuted} />
         </TouchableOpacity>
@@ -204,14 +275,17 @@ export function ProfileView({ profile, onNavigate }: ProfileViewProps) {
             <View style={[styles.iconSquare, styles.dangerIconSquare]}>
               <Trash2 size={16} color="#F87171" />
             </View>
-            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: '#F87171' }]}>Delete Memories</Text>
+            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: '#F87171' }]}>
+              {t('Delete Memories') || 'Delete Memories'}
+            </Text>
           </View>
           <ChevronRight size={15} color={colors.textMuted} />
         </TouchableOpacity>
       </View>
 
-      {/* ─── ACCOUNT ─── */}
-      <Text style={[styles.sectionTitle, { fontSize: fonts.caption, color: colors.textMuted }]}>ACCOUNT</Text>
+      <Text style={[styles.sectionTitle, { fontSize: fonts.caption, color: colors.textMuted }]}>
+        {t('ACCOUNT') || 'ACCOUNT'}
+      </Text>
       <View style={[styles.cardGroup, { backgroundColor: colors.surface, borderColor: colors.border }]}>
         <TouchableOpacity
           style={[styles.menuRow, { borderBottomColor: colors.border }]}
@@ -220,12 +294,16 @@ export function ProfileView({ profile, onNavigate }: ProfileViewProps) {
         >
           <View style={styles.menuLeft}>
             <View style={[styles.iconSquare, { backgroundColor: colors.background }]}>
-              <Lock size={16} color={colors.textSecondary} />
+              <Zap size={16} color={colors.textSecondary} />
             </View>
-            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>Subscription</Text>
+            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>
+              {t('Aura Credits') || 'Aura Credits'}
+            </Text>
           </View>
           <View style={styles.menuRight}>
-            <Text style={[styles.menuValue, { fontSize: fonts.caption, color: colors.textMuted }]}>Free</Text>
+            <Text style={[styles.menuValue, { fontSize: fonts.caption, color: colors.textMuted }]}>
+              {user.credits}
+            </Text>
             <ChevronRight size={15} color={colors.textMuted} />
           </View>
         </TouchableOpacity>
@@ -239,7 +317,9 @@ export function ProfileView({ profile, onNavigate }: ProfileViewProps) {
             <View style={[styles.iconSquare, { backgroundColor: colors.background }]}>
               <HelpCircle size={16} color={colors.textSecondary} />
             </View>
-            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>Help & Support</Text>
+            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>
+              {t('Help & Support') || 'Help & Support'}
+            </Text>
           </View>
           <ChevronRight size={15} color={colors.textMuted} />
         </TouchableOpacity>
@@ -253,7 +333,9 @@ export function ProfileView({ profile, onNavigate }: ProfileViewProps) {
             <View style={[styles.iconSquare, { backgroundColor: colors.background }]}>
               <Info size={16} color={colors.textSecondary} />
             </View>
-            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>About Aura</Text>
+            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>
+              {t('About Aura') || 'About Aura'}
+            </Text>
           </View>
           <ChevronRight size={15} color={colors.textMuted} />
         </TouchableOpacity>
@@ -267,7 +349,9 @@ export function ProfileView({ profile, onNavigate }: ProfileViewProps) {
             <View style={[styles.iconSquare, { backgroundColor: colors.background }]}>
               <FileText size={16} color={colors.textSecondary} />
             </View>
-            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>Terms & Privacy Policy</Text>
+            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: colors.textPrimary }]}>
+              {t('Terms & Privacy Policy') || 'Terms & Privacy Policy'}
+            </Text>
           </View>
           <ChevronRight size={15} color={colors.textMuted} />
         </TouchableOpacity>
@@ -281,7 +365,9 @@ export function ProfileView({ profile, onNavigate }: ProfileViewProps) {
             <View style={[styles.iconSquare, styles.dangerIconSquare]}>
               <LogOut size={16} color="#F87171" />
             </View>
-            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: '#F87171' }]}>Sign Out</Text>
+            <Text style={[styles.menuLabel, { fontSize: fonts.body, color: '#F87171' }]}>
+              {t('Sign Out') || 'Sign Out'}
+            </Text>
           </View>
         </TouchableOpacity>
       </View>
@@ -293,7 +379,7 @@ const styles = StyleSheet.create({
   container: { flex: 1 },
   scrollContent: {
     paddingHorizontal: 20,
-    paddingTop: 16,
+    paddingTop: 12,
     paddingBottom: 110,
   },
   headerArea: {
@@ -311,8 +397,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  avatarImage: {
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+  },
   avatarEmoji: {
-    fontSize: 36,
+    fontSize: 34,
   },
   verifiedBadge: {
     position: 'absolute',
@@ -351,10 +442,6 @@ const styles = StyleSheet.create({
   upgradeBtnWrapper: {
     borderRadius: 22,
     overflow: 'hidden',
-    shadowColor: '#F59E0B',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
     elevation: 6,
     marginTop: 4,
   },
@@ -362,12 +449,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 12,
-    paddingHorizontal: 28,
+    paddingHorizontal: 24,
     gap: 8,
-  },
-  starIcon: {
-    color: '#FFFFFF',
-    fontSize: 15,
   },
   upgradeBtnText: {
     color: '#FFFFFF',

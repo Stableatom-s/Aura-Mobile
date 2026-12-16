@@ -5,24 +5,46 @@ import {
   View,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronLeft, Check } from 'lucide-react-native';
 import { useLanguage } from '@/context/LanguageContext';
 import { LANGUAGES_LIST, SupportedLanguage } from '@/constants/translations';
 import { useAppTheme } from '@/context/ThemeContext';
+import { StorageService } from '@/services/storage';
+import { apiService } from '@/services/apiService';
+import { UserPreferences } from '@/types';
 
 export function LanguageView({ onBack }: { onBack: () => void }) {
   const { language, setLanguage, t } = useLanguage();
   const { colors, fonts, accentColor } = useAppTheme();
 
-  const handleSelectLanguage = (code: SupportedLanguage) => {
-    console.log('[LanguageView] Selecting language:', code);
+  const handleSelectLanguage = async (code: SupportedLanguage) => {
     setLanguage(code);
+    try {
+      const profile = await StorageService.getProfile();
+      const mergedPrefs: UserPreferences = {
+        theme: profile.preferences?.theme || 'dark',
+        accentColor: profile.preferences?.accentColor || accentColor,
+        fontSize: profile.preferences?.fontSize || 'medium',
+        language: code,
+        dailyReminders: profile.preferences?.dailyReminders ?? true,
+        hapticFeedback: profile.preferences?.hapticFeedback ?? true,
+      };
+      await StorageService.saveProfile({ ...profile, preferences: mergedPrefs });
+      if (profile.id) {
+        await apiService.updateProfile(profile.id, { preferences: mergedPrefs });
+      }
+    } catch {
+      // Keep local preference when offline
+    }
   };
 
   return (
-    <SafeAreaView style={[styles.safeContainer, { backgroundColor: colors.background }]}>
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.safeContainer, { backgroundColor: colors.background }]}
+    >
       <View style={styles.navBar}>
         <TouchableOpacity
           style={[styles.backButton, { backgroundColor: colors.surface, borderColor: colors.border }]}

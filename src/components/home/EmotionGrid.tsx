@@ -1,9 +1,9 @@
 import React from 'react';
-import { StyleSheet, Text, View, TouchableOpacity, Dimensions } from 'react-native';
+import { StyleSheet, Text, View, TouchableOpacity, useWindowDimensions } from 'react-native';
 import { EMOTIONS } from '@/constants/emotions';
 import { EmotionItem } from '@/types';
-
-const { width } = Dimensions.get('window');
+import { useAppTheme } from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
 
 interface EmotionGridProps {
   selectedEmotion: string | null;
@@ -11,6 +11,12 @@ interface EmotionGridProps {
 }
 
 export function EmotionGrid({ selectedEmotion, onSelectEmotion }: EmotionGridProps) {
+  const { width } = useWindowDimensions();
+  const { colors, accentColor } = useAppTheme();
+  const { t } = useLanguage();
+
+  const cardWidth = (width - 64) / 4;
+
   return (
     <View style={styles.gridContainer}>
       {EMOTIONS.map((item: EmotionItem) => {
@@ -21,17 +27,27 @@ export function EmotionGrid({ selectedEmotion, onSelectEmotion }: EmotionGridPro
             onPress={() => onSelectEmotion(item.label)}
             style={[
               styles.emotionCard,
+              {
+                width: cardWidth,
+                backgroundColor: colors.surface,
+                borderColor: colors.border,
+              },
               active && {
-                borderColor: '#34D399',
+                borderColor: accentColor,
                 borderWidth: 1.5,
-                backgroundColor: 'rgba(52,211,153,0.15)',
               },
             ]}
             activeOpacity={0.75}
           >
             <Text style={{ fontSize: 24 }}>{item.emoji}</Text>
-            <Text style={[styles.emotionLabel, active && { color: '#34D399', fontWeight: '700' }]}>
-              {item.label}
+            <Text
+              style={[
+                styles.emotionLabel,
+                { color: active ? accentColor : colors.textMuted },
+                active && { fontWeight: '700' },
+              ]}
+            >
+              {t(item.label) || item.label}
             </Text>
           </TouchableOpacity>
         );
@@ -49,17 +65,13 @@ const styles = StyleSheet.create({
     marginVertical: 10,
   },
   emotionCard: {
-    width: (width - 64) / 4,
     aspectRatio: 1,
-    backgroundColor: 'rgba(255,255,255,0.05)',
     borderRadius: 16,
     justifyContent: 'center',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.08)',
   },
   emotionLabel: {
-    color: 'rgba(255,255,255,0.5)',
     fontSize: 10,
     marginTop: 4,
   },

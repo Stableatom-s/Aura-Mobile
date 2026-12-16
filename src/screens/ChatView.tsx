@@ -9,11 +9,17 @@ import {
   KeyboardAvoidingView,
   Keyboard,
   Platform,
-  SafeAreaView,
+  Alert,
 } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { apiService } from '@/services/apiService';
+import { DEFAULT_PROFILE } from '@/services/storage';
+
+const CHAT_HISTORY_KEY = '@aura_chat_messages';
 
 interface Message {
   id: string;
@@ -28,28 +34,52 @@ interface ChatViewProps {
   onOpenTopUp?: () => void;
 }
 
+function buildWelcomeMessage(userMood?: string | null): Message {
+  return {
+    id: 'welcome-1',
+    sender: 'ai',
+    text: `Hi there. I'm Aura. ${
+      userMood ? `I see you're feeling ${userMood.toLowerCase()} today. ` : ''
+    }What's on your mind?`,
+  };
+}
+
 export function ChatView({
   userMood,
-  credits = 20,
+  credits = DEFAULT_PROFILE.credits ?? 0,
   onCreditsChange,
   onOpenTopUp,
 }: ChatViewProps) {
   const { colors, fonts, accentColor } = useAppTheme();
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      id: 'welcome-1',
-      sender: 'ai',
-      text: `Hi there. I'm Aura. ${
-        userMood ? `I see you're feeling ${userMood.toLowerCase()} today. ` : ''
-      }What's on your mind?`,
-    },
-  ]);
+  const { t } = useLanguage();
+  const [messages, setMessages] = useState<Message[]>([buildWelcomeMessage(userMood)]);
   const [inputText, setInputText] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [localCredits, setLocalCredits] = useState<number>(credits);
   const [outOfCredits, setOutOfCredits] = useState<boolean>(credits <= 0);
   const flatListRef = useRef<FlatList>(null);
+
+  useEffect(() => {
+    AsyncStorage.getItem(CHAT_HISTORY_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setMessages(parsed);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    setMessages((prev) => {
+      if (prev.length === 1 && prev[0].id === 'welcome-1') {
+        return [buildWelcomeMessage(userMood)];
+      }
+      return prev;
+    });
+  }, [userMood]);
 
   useEffect(() => {
     setLocalCredits(credits);
@@ -65,10 +95,35 @@ export function ChatView({
     };
   }, []);
 
+  const persistMessages = (next: Message[]) => {
+    setMessages(next);
+    AsyncStorage.setItem(CHAT_HISTORY_KEY, JSON.stringify(next.slice(-60))).catch(() => {});
+  };
+
   const syncCredits = (nextCredits: number) => {
     setLocalCredits(nextCredits);
     setOutOfCredits(nextCredits <= 0);
     onCreditsChange?.(nextCredits);
+  };
+
+  const handleClearChat = () => {
+    if (isStreaming) return;
+    Alert.alert(
+      t('New Conversation') || 'New Conversation',
+      t('Clear current chat history and start fresh?') ||
+        'Clear current chat history and start fresh?',
+      [
+        { text: t('Cancel') || 'Cancel', style: 'cancel' },
+        {
+          text: t('Clear') || 'Clear',
+          style: 'destructive',
+          onPress: () => {
+            const fresh = [buildWelcomeMessage(userMood)];
+            persistMessages(fresh);
+          },
+        },
+      ]
+    );
   };
 
   const handleSend = async () => {
@@ -102,9 +157,12 @@ export function ChatView({
         text: m.text,
       }));
 
-    setMessages((prev) => [...prev, userMsg, aiPlaceholder]);
+    const initialBatch = [...messages, userMsg, aiPlaceholder];
+    setMessages(initialBatch);
     setInputText('');
     setIsStreaming(true);
+
+    let finalReply = '';
 
     try {
       await apiService.streamChatMessage(
@@ -114,6 +172,7 @@ export function ChatView({
           conversationHistory: historySnapshot,
         },
         (chunkText) => {
+          finalReply += chunkText;
           setMessages((prev) =>
             prev.map((msg) =>
               msg.id === aiMsgId ? { ...msg, text: msg.text + chunkText } : msg
@@ -124,30 +183,27 @@ export function ChatView({
           syncCredits(creditsRemaining);
         }
       );
+
+      const completed = initialBatch.map((msg) =>
+        msg.id === aiMsgId ? { ...msg, text: finalReply } : msg
+      );
+      persistMessages(completed);
     } catch (error: any) {
       if (error?.code === 'INSUFFICIENT_CREDITS' || error?.status === 402) {
         syncCredits(0);
-        setMessages((prev) =>
-          prev.map((msg) =>
-            msg.id === aiMsgId
-              ? {
-                  ...msg,
-                  text: 'You have used all your Aura credits. Top up your balance to continue our conversation.',
-                }
-              : msg
-          )
+        const outMsg =
+          t('You have used all your Aura credits. Top up your balance to continue our conversation.') ||
+          'You have used all your Aura credits. Top up your balance to continue our conversation.';
+        persistMessages(
+          initialBatch.map((msg) => (msg.id === aiMsgId ? { ...msg, text: outMsg } : msg))
         );
       } else {
-        setMessages((prev) =>
-          prev.map((msg) =>
-            msg.id === aiMsgId
-              ? {
-                  ...msg,
-                  text:
-                    msg.text ||
-                    `Connection issue: ${error.message || 'Unable to reach Aura server.'}`,
-                }
-              : msg
+        const errText = `${t('Connection issue') || 'Connection issue'}: ${
+          error?.message || t('Unable to reach Aura server.') || 'Unable to reach Aura server.'
+        }`;
+        persistMessages(
+          initialBatch.map((msg) =>
+            msg.id === aiMsgId ? { ...msg, text: msg.text || errText } : msg
           )
         );
       }
@@ -157,49 +213,64 @@ export function ChatView({
   };
 
   return (
-    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]}>
+    <SafeAreaView
+      edges={['top']}
+      style={[styles.safeArea, { backgroundColor: colors.background }]}
+    >
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <View style={styles.headerLeft}>
           <Text style={[styles.headerTitle, { color: colors.textPrimary, fontSize: fonts.subheading }]}>
-            Aura Companion
+            {t('Aura Companion') || 'Aura Companion'}
           </Text>
           {userMood && (
             <View style={[styles.moodPill, { backgroundColor: `${accentColor}20` }]}>
-              <Text style={[styles.moodText, { color: accentColor, fontSize: fonts.caption - 1 }]}>
+              <Text style={[styles.moodText, { color: accentColor, fontSize: Math.max(10, fonts.caption - 1) }]}>
                 {userMood}
               </Text>
             </View>
           )}
         </View>
 
-        <TouchableOpacity
-          activeOpacity={0.75}
-          onPress={onOpenTopUp}
-          style={[
-            styles.creditBadge,
-            {
-              backgroundColor: localCredits <= 3 ? 'rgba(239, 68, 68, 0.14)' : `${accentColor}20`,
-              borderColor: localCredits <= 3 ? 'rgba(239, 68, 68, 0.4)' : `${accentColor}44`,
-            },
-          ]}
-        >
-          <Ionicons
-            name="flash"
-            size={13}
-            color={localCredits <= 3 ? '#EF4444' : accentColor}
-          />
-          <Text
+        <View style={styles.headerRight}>
+          {messages.length > 1 && (
+            <TouchableOpacity
+              onPress={handleClearChat}
+              activeOpacity={0.75}
+              style={[styles.resetBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+            >
+              <Ionicons name="refresh-outline" size={15} color={colors.textSecondary} />
+            </TouchableOpacity>
+          )}
+
+          <TouchableOpacity
+            activeOpacity={0.75}
+            onPress={onOpenTopUp}
             style={[
-              styles.creditText,
+              styles.creditBadge,
               {
-                color: localCredits <= 3 ? '#EF4444' : accentColor,
-                fontSize: fonts.caption,
+                backgroundColor: localCredits <= 3 ? 'rgba(239, 68, 68, 0.14)' : `${accentColor}20`,
+                borderColor: localCredits <= 3 ? 'rgba(239, 68, 68, 0.4)' : `${accentColor}44`,
               },
             ]}
           >
-            {localCredits} credits
-          </Text>
-        </TouchableOpacity>
+            <Ionicons
+              name="flash"
+              size={13}
+              color={localCredits <= 3 ? '#EF4444' : accentColor}
+            />
+            <Text
+              style={[
+                styles.creditText,
+                {
+                  color: localCredits <= 3 ? '#EF4444' : accentColor,
+                  fontSize: fonts.caption,
+                },
+              ]}
+            >
+              {localCredits} {t('credits') || 'credits'}
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <KeyboardAvoidingView
@@ -249,17 +320,17 @@ export function ChatView({
           >
             <View style={{ flex: 1 }}>
               <Text style={[styles.topUpTitle, { color: colors.textPrimary, fontSize: fonts.caption + 1 }]}>
-                Out of AI chat credits
+                {t('Out of AI chat credits') || 'Out of AI chat credits'}
               </Text>
-              <Text style={[styles.topUpSub, { color: colors.textSecondary, fontSize: fonts.caption - 1 }]}>
-                Add credits with UPI or Card via Razorpay
+              <Text style={[styles.topUpSub, { color: colors.textSecondary, fontSize: Math.max(10, fonts.caption - 1) }]}>
+                {t('Add credits with UPI or Card via Razorpay') || 'Add credits with UPI or Card via Razorpay'}
               </Text>
             </View>
             <TouchableOpacity
               onPress={onOpenTopUp}
               style={[styles.topUpBtn, { backgroundColor: accentColor }]}
             >
-              <Text style={styles.topUpBtnText}>Top Up</Text>
+              <Text style={styles.topUpBtnText}>{t('Top Up') || 'Top Up'}</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -270,14 +341,18 @@ export function ChatView({
             {
               backgroundColor: colors.surface,
               borderTopColor: colors.border,
-              paddingBottom: keyboardVisible ? 12 : 95,
+              paddingBottom: keyboardVisible ? 10 : 88,
             },
           ]}
         >
           <TextInput
             value={inputText}
             onChangeText={setInputText}
-            placeholder={outOfCredits ? 'Top up credits to continue...' : "Share what you're feeling..."}
+            placeholder={
+              outOfCredits
+                ? t('Top up credits to continue...') || 'Top up credits to continue...'
+                : t("Share what you're feeling...") || "Share what you're feeling..."
+            }
             placeholderTextColor={colors.textMuted}
             style={[styles.input, { color: colors.textPrimary, fontSize: fonts.body }]}
             multiline
@@ -313,9 +388,18 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
   },
   headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   headerTitle: { fontWeight: '800' },
   moodPill: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10 },
   moodText: { fontWeight: '700' },
+  resetBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   creditBadge: {
     flexDirection: 'row',
     alignItems: 'center',

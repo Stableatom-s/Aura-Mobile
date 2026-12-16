@@ -5,6 +5,7 @@ import {
   Animated,
   Platform,
 } from 'react-native';
+import { useAppTheme } from '@/context/ThemeContext';
 
 export interface ToggleSwitchProps {
   value?: boolean;
@@ -20,7 +21,7 @@ const TRACK_WIDTH = 48;
 const TRACK_HEIGHT = 26;
 const THUMB_SIZE = 20;
 const PADDING = 3;
-const TRANSLATE_X_MAX = TRACK_WIDTH - THUMB_SIZE - PADDING * 2; // 22px
+const TRANSLATE_X_MAX = TRACK_WIDTH - THUMB_SIZE - PADDING * 2;
 
 export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
   value,
@@ -31,6 +32,7 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
   onChange,
   disabled = false,
 }) => {
+  const { accentColor, colors } = useAppTheme();
   const isChecked = Boolean(value ?? enabled ?? checked ?? false);
   const animValue = useRef(new Animated.Value(isChecked ? 1 : 0)).current;
 
@@ -56,9 +58,12 @@ export const ToggleSwitch: React.FC<ToggleSwitchProps> = ({
     outputRange: [0, TRANSLATE_X_MAX],
   });
 
+  const inactiveTrack = colors?.surfaceSecondary || 'rgba(255, 255, 255, 0.16)';
+  const activeTrack = accentColor || '#818CF8';
+
   const trackBackgroundColor = animValue.interpolate({
     inputRange: [0, 1],
-    outputRange: ['rgba(255, 255, 255, 0.16)', '#818CF8'],
+    outputRange: [inactiveTrack, activeTrack],
   });
 
   return (

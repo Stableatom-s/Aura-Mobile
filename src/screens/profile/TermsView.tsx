@@ -5,11 +5,12 @@ import {
   View,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
   Linking,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronLeft } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
 
 const PRIVACY_SECTIONS = [
   {
@@ -67,8 +68,8 @@ const TERMS_SECTIONS = [
   },
   {
     num: 5,
-    title: 'Subscriptions & Billing',
-    body: 'Premium subscriptions are billed monthly or annually as selected. Subscriptions auto-renew unless cancelled at least 24 hours before the renewal date. Refunds are handled per the App Store or Play Store policies of your platform.',
+    title: 'Credits & Billing',
+    body: 'Aura Credits are purchased on demand rather than through recurring subscriptions. Refunds and billing queries follow applicable payment and platform policies.',
   },
   {
     num: 6,
@@ -83,18 +84,21 @@ const TERMS_SECTIONS = [
   {
     num: 8,
     title: 'Changes to Terms',
-    body: 'We may update these terms from time to time. We will notify you via in-app notification at least 14 days before material changes take effect. Continued use after that date constitutes acceptance.',
+    body: 'We may update these terms from time to time. We will notify you via in-app notification before material changes take effect. Continued use after that date constitutes acceptance.',
   },
 ];
 
 export function TermsView({ onBack }: { onBack: () => void }) {
   const [activeTab, setActiveTab] = useState<'privacy' | 'terms'>('privacy');
   const { colors, fonts, accentColor } = useAppTheme();
+  const { t } = useLanguage();
   const sections = activeTab === 'privacy' ? PRIVACY_SECTIONS : TERMS_SECTIONS;
 
   return (
-    <SafeAreaView style={[styles.safeContainer, { backgroundColor: colors.background }]}>
-      {/* Top Header */}
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.safeContainer, { backgroundColor: colors.background }]}
+    >
       <View style={styles.navBar}>
         <TouchableOpacity
           style={[styles.backButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
@@ -104,11 +108,10 @@ export function TermsView({ onBack }: { onBack: () => void }) {
           <ChevronLeft size={20} color={colors.textPrimary} />
         </TouchableOpacity>
         <Text style={[styles.navTitle, { fontSize: fonts.title, color: colors.textPrimary }]}>
-          Terms & Privacy
+          {t('Terms & Privacy') || 'Terms & Privacy'}
         </Text>
       </View>
 
-      {/* Pill Toggle Tab Switcher */}
       <View style={styles.tabTrackWrapper}>
         <View style={[styles.tabTrack, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <TouchableOpacity
@@ -127,7 +130,7 @@ export function TermsView({ onBack }: { onBack: () => void }) {
                 activeTab === 'privacy' && { color: accentColor, fontWeight: '700' },
               ]}
             >
-              Privacy Policy
+              {t('Privacy Policy') || 'Privacy Policy'}
             </Text>
           </TouchableOpacity>
 
@@ -147,22 +150,17 @@ export function TermsView({ onBack }: { onBack: () => void }) {
                 activeTab === 'terms' && { color: accentColor, fontWeight: '700' },
               ]}
             >
-              Terms of Service
+              {t('Terms of Service') || 'Terms of Service'}
             </Text>
           </TouchableOpacity>
         </View>
       </View>
 
-      {/* Scrollable Section Cards */}
       <ScrollView
         style={styles.scrollArea}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <Text style={[styles.dateStamp, { fontSize: fonts.caption, color: colors.textMuted }]}>
-          Last updated: October 1, 2025 · Effective: October 15, 2025
-        </Text>
-
         <View style={styles.cardsStack}>
           {sections.map((item) => (
             <View
@@ -174,23 +172,22 @@ export function TermsView({ onBack }: { onBack: () => void }) {
                   <Text style={[styles.numberText, { color: accentColor }]}>{item.num}</Text>
                 </View>
                 <Text style={[styles.sectionHeading, { fontSize: fonts.body, color: colors.textPrimary }]}>
-                  {item.title}
+                  {t(item.title) || item.title}
                 </Text>
               </View>
               <Text style={[styles.sectionBody, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-                {item.body}
+                {t(item.body) || item.body}
               </Text>
             </View>
           ))}
         </View>
 
-        {/* Contact Footer Box */}
         <View style={[styles.footerBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <Text style={[styles.footerText, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-            Questions? Contact us at{' '}
+            {t('Questions? Contact us at') || 'Questions? Contact us at'}{' '}
             <Text
               style={[styles.footerLink, { color: accentColor }]}
-              onPress={() => Linking.openURL('mailto:legal@aura.ai')}
+              onPress={() => Linking.openURL('mailto:legal@aura.ai').catch(() => {})}
             >
               legal@aura.ai
             </Text>
@@ -255,10 +252,6 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 20,
     paddingBottom: 40,
-  },
-  dateStamp: {
-    marginBottom: 14,
-    marginTop: 4,
   },
   cardsStack: {
     gap: 12,

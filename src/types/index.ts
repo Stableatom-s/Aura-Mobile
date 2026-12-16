@@ -43,6 +43,8 @@ export interface JournalRecord {
   title: string;
   preview: string;
   words: number;
+  tags?: string[];
+  createdAt?: string;
 }
 
 export interface DateOfBirth {
@@ -55,7 +57,7 @@ export interface UserPreferences {
   theme: 'dark' | 'light' | 'auto';
   accentColor: string;
   fontSize: 'small' | 'medium' | 'large';
-  language: 'en' | 'hi';
+  language: string;
   dailyReminders: boolean;
   hapticFeedback: boolean;
 }

@@ -4,13 +4,13 @@ import {
   Text,
   View,
   TouchableOpacity,
-  SafeAreaView,
   Linking,
   Animated,
   Easing,
   ActivityIndicator,
   Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, {
   Defs,
   LinearGradient as SvgLinearGradient,
@@ -25,6 +25,7 @@ import * as Google from 'expo-auth-session/providers/google';
 import { makeRedirectUri } from 'expo-auth-session';
 import * as AppleAuthentication from 'expo-apple-authentication';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { apiService } from '@/services/apiService';
 
 WebBrowser.maybeCompleteAuthSession();
@@ -33,8 +34,7 @@ const GOOGLE_WEB_CLIENT_ID = '18916702954-3ln48501s3gmtan795dld03rt2hgprs3.apps.
 const GOOGLE_ANDROID_CLIENT_ID = '18916702954-mo18racbn5r6g8dmr9ne6kap30m81rro.apps.googleusercontent.com';
 const GOOGLE_IOS_CLIENT_ID = '18916702954-edmldikk8idhi86e3m0troht8hmpcdj9.apps.googleusercontent.com';
 
-// Replace with the exact Terms/Privacy URL you configured in Google Cloud Branding
-const TERMS_AND_PRIVACY_URL = 'https://ajinkyaveer1.github.io/aura-legal/terms.html';
+const TERMS_AND_PRIVACY_URL = 'https://aura-mobile-pi.vercel.app/terms';
 
 interface AuthViewProps {
   onSuccess: (userData: any, isNewUser: boolean) => void;
@@ -185,24 +185,24 @@ function AnimatedAuraLogo({ accentColor }: { accentColor: string }) {
 
 export function AuthView({ onSuccess }: AuthViewProps) {
   const { colors, fonts, accentColor } = useAppTheme();
+  const { t } = useLanguage();
   const [loadingProvider, setLoadingProvider] = useState<'google' | 'apple' | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Use PKCE authorization code flow (useAuthRequest) so Android does not send response_type=id_token
   const ANDROID_REDIRECT_URI =
-  'com.googleusercontent.apps.18916702954-mo18racbn5r6g8dmr9ne6kap30m81rro:/oauthredirect';
+    'com.googleusercontent.apps.18916702954-mo18racbn5r6g8dmr9ne6kap30m81rro:/oauthredirect';
 
-const [request, response, promptAsync] = Google.useAuthRequest({
-  webClientId: GOOGLE_WEB_CLIENT_ID,
-  androidClientId: GOOGLE_ANDROID_CLIENT_ID,
-  iosClientId: GOOGLE_IOS_CLIENT_ID,
-  redirectUri:
-    Platform.OS === 'android'
-      ? ANDROID_REDIRECT_URI
-      : Platform.OS === 'web'
-        ? makeRedirectUri()
-        : undefined,
-});
+  const [request, response, promptAsync] = Google.useAuthRequest({
+    webClientId: GOOGLE_WEB_CLIENT_ID,
+    androidClientId: GOOGLE_ANDROID_CLIENT_ID,
+    iosClientId: GOOGLE_IOS_CLIENT_ID,
+    redirectUri:
+      Platform.OS === 'android'
+        ? ANDROID_REDIRECT_URI
+        : Platform.OS === 'web'
+          ? makeRedirectUri()
+          : undefined,
+  });
 
   useEffect(() => {
     if (!response) return;
@@ -290,7 +290,10 @@ const [request, response, promptAsync] = Google.useAuthRequest({
   };
 
   return (
-    <SafeAreaView style={[styles.safeContainer, { backgroundColor: colors.background }]}>
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.safeContainer, { backgroundColor: colors.background }]}
+    >
       <View style={styles.centerContainer}>
         <View style={styles.brandBlock}>
           <View style={styles.orbWrapper}>
@@ -305,7 +308,7 @@ const [request, response, promptAsync] = Google.useAuthRequest({
               { fontSize: fonts.caption + 1, color: colors.textSecondary },
             ]}
           >
-            Welcome — let’s get started
+            {t("Welcome — let's get started") || "Welcome — let's get started"}
           </Text>
         </View>
 
@@ -339,7 +342,9 @@ const [request, response, promptAsync] = Google.useAuthRequest({
                 { fontSize: fonts.body, color: colors.textPrimary },
               ]}
             >
-              {loadingProvider === 'google' ? 'Connecting to Google...' : 'Continue with Google'}
+              {loadingProvider === 'google'
+                ? t('Connecting to Google...') || 'Connecting to Google...'
+                : t('Continue with Google') || 'Continue with Google'}
             </Text>
           </TouchableOpacity>
 
@@ -365,7 +370,9 @@ const [request, response, promptAsync] = Google.useAuthRequest({
                 { fontSize: fonts.body, color: colors.textPrimary },
               ]}
             >
-              {loadingProvider === 'apple' ? 'Connecting to Apple...' : 'Continue with Apple'}
+              {loadingProvider === 'apple'
+                ? t('Connecting to Apple...') || 'Connecting to Apple...'
+                : t('Continue with Apple') || 'Continue with Apple'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -377,12 +384,12 @@ const [request, response, promptAsync] = Google.useAuthRequest({
               { fontSize: fonts.caption, color: colors.textMuted },
             ]}
           >
-            By continuing, you agree to our{' '}
+            {t('By continuing, you agree to our') || 'By continuing, you agree to our'}{' '}
             <Text
               style={[styles.termsLink, { color: accentColor }]}
               onPress={() => Linking.openURL(TERMS_AND_PRIVACY_URL)}
             >
-              Terms & Privacy Policy
+              {t('Terms & Privacy Policy') || 'Terms & Privacy Policy'}
             </Text>
           </Text>
         </View>

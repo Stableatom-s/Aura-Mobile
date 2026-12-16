@@ -5,13 +5,12 @@ import {
   View,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
-  Dimensions,
+  useWindowDimensions,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme } from '@/context/ThemeContext';
-
-const { width } = Dimensions.get('window');
-const CARD_WIDTH = (width - 48 - 12) / 2;
+import { useLanguage } from '@/context/LanguageContext';
 
 interface GenderOption {
   id: string;
@@ -39,10 +38,14 @@ interface GenderSelectViewProps {
   onComplete: (gender: string) => Promise<void> | void;
 }
 
-export function GenderSelectView({ onComplete }: GenderSelectViewProps) {
+export function GenderSelectView({ onBack, onComplete }: GenderSelectViewProps) {
   const [selectedGender, setSelectedGender] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const { width } = useWindowDimensions();
   const { colors, fonts, accentColor } = useAppTheme();
+  const { t } = useLanguage();
+
+  const cardWidth = (width - 48 - 12) / 2;
 
   const handleComplete = async () => {
     if (!selectedGender || isSubmitting) return;
@@ -55,16 +58,32 @@ export function GenderSelectView({ onComplete }: GenderSelectViewProps) {
   };
 
   return (
-    <SafeAreaView style={[styles.safeContainer, { backgroundColor: colors.background }]}>
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.safeContainer, { backgroundColor: colors.background }]}
+    >
       <View style={styles.content}>
         <View style={styles.header}>
+          {onBack && (
+            <TouchableOpacity
+              onPress={onBack}
+              activeOpacity={0.75}
+              style={[
+                styles.backBtn,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              <Ionicons name="chevron-back" size={20} color={colors.textPrimary} />
+            </TouchableOpacity>
+          )}
+
           <Text
             style={[
               styles.title,
               { fontSize: fonts.header, color: colors.textPrimary },
             ]}
           >
-            How do you identify?
+            {t('How do you identify?') || 'How do you identify?'}
           </Text>
           <Text
             style={[
@@ -72,7 +91,8 @@ export function GenderSelectView({ onComplete }: GenderSelectViewProps) {
               { fontSize: fonts.caption, color: colors.textSecondary },
             ]}
           >
-            Aura uses this to personalize your experience with care and respect.
+            {t('Aura uses this to personalize your experience with care and respect.') ||
+              'Aura uses this to personalize your experience with care and respect.'}
           </Text>
         </View>
 
@@ -91,6 +111,7 @@ export function GenderSelectView({ onComplete }: GenderSelectViewProps) {
                 style={[
                   styles.genderCard,
                   {
+                    width: cardWidth,
                     backgroundColor: colors.surface,
                     borderColor: isSelected ? accentColor : colors.border,
                     borderWidth: isSelected ? 1.5 : 1,
@@ -118,7 +139,7 @@ export function GenderSelectView({ onComplete }: GenderSelectViewProps) {
                     },
                   ]}
                 >
-                  {item.label}
+                  {t(item.label) || item.label}
                 </Text>
               </TouchableOpacity>
             );
@@ -140,7 +161,9 @@ export function GenderSelectView({ onComplete }: GenderSelectViewProps) {
             ]}
           >
             <Text style={[styles.ctaButtonText, { fontSize: fonts.body }]}>
-              {isSubmitting ? 'Setting up...' : 'Get Started →'}
+              {isSubmitting
+                ? t('Setting up...') || 'Setting up...'
+                : t('Get Started →') || 'Get Started →'}
             </Text>
           </TouchableOpacity>
         </View>
@@ -160,7 +183,16 @@ const styles = StyleSheet.create({
   },
   header: {
     marginBottom: 20,
-    marginTop: 10,
+    marginTop: 6,
+  },
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
   },
   title: {
     fontWeight: '800',
@@ -180,7 +212,6 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   genderCard: {
-    width: CARD_WIDTH,
     height: 78,
     borderRadius: 16,
     justifyContent: 'center',

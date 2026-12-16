@@ -5,15 +5,15 @@ import {
   View,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
-  Alert,
   Linking,
   LayoutAnimation,
   Platform,
   UIManager,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { ChevronLeft, ChevronDown, ChevronUp, MessageSquare, Mail } from 'lucide-react-native';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
 
 if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -27,46 +27,49 @@ interface FaqItem {
 const FAQS: FaqItem[] = [
   {
     q: 'How does Aura understand my emotions?',
-    a: 'Aura uses emotional intelligence algorithms trained to understand tone, word choice, and contextual cues from your check-ins and reflections, offering compassionate and relevant guidance.',
+    a: 'Aura uses emotional intelligence prompts trained to understand tone, word choice, and contextual cues from your check-ins and reflections, offering compassionate and relevant guidance.',
   },
   {
     q: 'Is my data private and secure?',
-    a: 'All personal journal entries, voice check-ins, and conversation records are encrypted end-to-end and stored locally on your device. We do not sell or share personal emotional data.',
+    a: 'Your journal entries and profile preferences are encrypted in transit and stored securely in your personal account. You can export or permanently delete your memories at any time.',
   },
   {
     q: 'Can I use Aura offline?',
-    a: 'Yes. Daily journaling, breathing exercises, local habit streaks, and viewing past records function offline without an active internet connection.',
+    a: 'Yes. Daily journaling, breathing exercises, mood check-ins, and viewing cached records function offline without an active internet connection.',
   },
   {
-    q: 'How do I delete my account?',
-    a: 'Go to Settings → Privacy → Delete Memories to permanently erase all local conversation transcripts, mood logs, and account records from your device.',
+    q: 'How do I delete my memories?',
+    a: 'Go to Profile → Privacy → Delete Memories to permanently erase all conversation transcripts, mood logs, and journal entries.',
   },
   {
-    q: 'What is Premium?',
-    a: 'Aura Premium includes unlimited AI chat turns, full voice companion mode, 30-day and all-time mood trajectory analytics, personalized growth plans, and complete memory exports.',
+    q: 'How do Aura Credits work?',
+    a: 'Aura Credits power AI chat and voice assistant responses on demand with no recurring subscription required.',
   },
 ];
 
 export function HelpView({ onBack }: { onBack: () => void }) {
   const [openIdx, setOpenIdx] = useState<number | null>(null);
   const { colors, fonts, accentColor } = useAppTheme();
+  const { t } = useLanguage();
 
   const toggleAccordion = (idx: number) => {
     LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setOpenIdx((prev) => (prev === idx ? null : idx));
   };
 
-  const handleLiveChat = () => {
-    Alert.alert('Live Chat', 'Connecting with an Aura wellness support specialist...');
+  const handleEmail = () => {
+    Linking.openURL('mailto:support@aura.ai').catch(() => {});
   };
 
-  const handleEmail = () => {
-    Linking.openURL('mailto:support@aura.ai');
+  const handleWebsiteHelp = () => {
+    Linking.openURL('https://aura-mobile-pi.vercel.app').catch(() => {});
   };
 
   return (
-    <SafeAreaView style={[styles.safeContainer, { backgroundColor: colors.background }]}>
-      {/* Top Header */}
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.safeContainer, { backgroundColor: colors.background }]}
+    >
       <View style={styles.navBar}>
         <TouchableOpacity
           style={[styles.backButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
@@ -76,7 +79,7 @@ export function HelpView({ onBack }: { onBack: () => void }) {
           <ChevronLeft size={20} color={colors.textPrimary} />
         </TouchableOpacity>
         <Text style={[styles.navTitle, { fontSize: fonts.title, color: colors.textPrimary }]}>
-          Help & Support
+          {t('Help & Support') || 'Help & Support'}
         </Text>
       </View>
 
@@ -85,21 +88,20 @@ export function HelpView({ onBack }: { onBack: () => void }) {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Top 2 Action Cards */}
         <View style={styles.cardsRow}>
           <TouchableOpacity
             style={[styles.topCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
-            onPress={handleLiveChat}
+            onPress={handleWebsiteHelp}
             activeOpacity={0.75}
           >
             <View style={[styles.iconCircle, { backgroundColor: `${accentColor}1A` }]}>
               <MessageSquare size={17} color={accentColor} />
             </View>
             <Text style={[styles.cardTitle, { fontSize: fonts.body, color: colors.textPrimary }]}>
-              Live Chat
+              {t('Support Center') || 'Support Center'}
             </Text>
             <Text style={[styles.cardSub, { fontSize: fonts.caption, color: colors.textMuted }]}>
-              Talk to support
+              aura-mobile-pi.vercel.app
             </Text>
           </TouchableOpacity>
 
@@ -112,7 +114,7 @@ export function HelpView({ onBack }: { onBack: () => void }) {
               <Mail size={17} color="#10B981" />
             </View>
             <Text style={[styles.cardTitle, { fontSize: fonts.body, color: colors.textPrimary }]}>
-              Email Us
+              {t('Email Us') || 'Email Us'}
             </Text>
             <Text style={[styles.cardSub, { fontSize: fonts.caption, color: colors.textMuted }]}>
               support@aura.ai
@@ -120,9 +122,8 @@ export function HelpView({ onBack }: { onBack: () => void }) {
           </TouchableOpacity>
         </View>
 
-        {/* FREQUENTLY ASKED */}
         <Text style={[styles.sectionHeader, { fontSize: fonts.caption, color: colors.textMuted }]}>
-          FREQUENTLY ASKED
+          {t('FREQUENTLY ASKED') || 'FREQUENTLY ASKED'}
         </Text>
 
         <View style={styles.faqStack}>
@@ -146,7 +147,7 @@ export function HelpView({ onBack }: { onBack: () => void }) {
                   activeOpacity={0.7}
                 >
                   <Text style={[styles.faqQuestionText, { fontSize: fonts.body, color: colors.textPrimary }]}>
-                    {faq.q}
+                    {t(faq.q) || faq.q}
                   </Text>
                   {isOpen ? (
                     <ChevronUp size={16} color={accentColor} />
@@ -158,7 +159,7 @@ export function HelpView({ onBack }: { onBack: () => void }) {
                 {isOpen && (
                   <View style={[styles.answerContainer, { borderTopColor: colors.border }]}>
                     <Text style={[styles.faqAnswerText, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-                      {faq.a}
+                      {t(faq.a) || faq.a}
                     </Text>
                   </View>
                 )}

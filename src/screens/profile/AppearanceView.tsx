@@ -5,16 +5,20 @@ import {
   StyleSheet,
   TouchableOpacity,
   ScrollView,
-  Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import {
   useAppTheme,
   ACCENT_PRESETS,
-  ThemeMode,
   FontSizeKey,
-} from '../../context/ThemeContext';
+  ThemeMode,
+} from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
+import { StorageService } from '@/services/storage';
+import { apiService } from '@/services/apiService';
+import { UserPreferences } from '@/types';
 
 interface AppearanceViewProps {
   onBack?: () => void;
@@ -31,8 +35,8 @@ export function AppearanceView({ onBack }: AppearanceViewProps) {
     setFontSize,
     fonts,
     colors,
-    t,
   } = useAppTheme();
+  const { t } = useLanguage();
 
   const handleBack = () => {
     if (onBack) {
@@ -42,12 +46,50 @@ export function AppearanceView({ onBack }: AppearanceViewProps) {
     }
   };
 
+  const syncAppearanceToCloud = async (partial: Partial<UserPreferences>) => {
+    try {
+      const profile = await StorageService.getProfile();
+      const mergedPrefs: UserPreferences = {
+        theme: profile.preferences?.theme || theme,
+        accentColor: profile.preferences?.accentColor || accentColor,
+        fontSize: profile.preferences?.fontSize || fontSize,
+        language: profile.preferences?.language || 'en',
+        dailyReminders: profile.preferences?.dailyReminders ?? true,
+        hapticFeedback: profile.preferences?.hapticFeedback ?? true,
+        ...partial,
+      };
+      await StorageService.saveProfile({ ...profile, preferences: mergedPrefs });
+      if (profile.id) {
+        await apiService.updateProfile(profile.id, { preferences: mergedPrefs });
+      }
+    } catch {
+      // Retain local preference when offline
+    }
+  };
+
+  const handleThemeChange = (nextTheme: ThemeMode) => {
+    setTheme(nextTheme);
+    syncAppearanceToCloud({ theme: nextTheme });
+  };
+
+  const handleAccentChange = (nextColor: string) => {
+    setAccentColor(nextColor);
+    syncAppearanceToCloud({ accentColor: nextColor });
+  };
+
+  const handleFontChange = (nextFont: FontSizeKey) => {
+    setFontSize(nextFont);
+    syncAppearanceToCloud({ fontSize: nextFont });
+  };
+
   const accentTintBackground = `${accentColor}1A`;
   const accentBorder = accentColor;
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Top Header Bar */}
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.container, { backgroundColor: colors.background }]}
+    >
       <View style={styles.header}>
         <TouchableOpacity
           onPress={handleBack}
@@ -57,8 +99,8 @@ export function AppearanceView({ onBack }: AppearanceViewProps) {
         >
           <Ionicons name="chevron-back" size={20} color={colors.textPrimary} />
         </TouchableOpacity>
-        <Text style={[styles.headerTitle, { fontSize: fonts.header, color: colors.textPrimary }]}>
-          {t('Appearance')}
+        <Text style={[styles.headerTitle, { fontSize: fonts.title, color: colors.textPrimary }]}>
+          {t('Appearance') || 'Appearance'}
         </Text>
       </View>
 
@@ -66,12 +108,10 @@ export function AppearanceView({ onBack }: AppearanceViewProps) {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* THEME SECTION */}
         <Text style={[styles.sectionTitle, { fontSize: fonts.caption, color: colors.textMuted }]}>
-          {t('theme')}
+          {t('theme') || 'THEME'}
         </Text>
         <View style={styles.themeGrid}>
-          {/* Dark Card */}
           <TouchableOpacity
             style={[
               styles.themeCard,
@@ -81,7 +121,7 @@ export function AppearanceView({ onBack }: AppearanceViewProps) {
                 backgroundColor: accentTintBackground,
               },
             ]}
-            onPress={() => setTheme('dark')}
+            onPress={() => handleThemeChange('dark')}
             activeOpacity={0.8}
           >
             <Ionicons
@@ -96,11 +136,10 @@ export function AppearanceView({ onBack }: AppearanceViewProps) {
                 theme === 'dark' && { color: colors.textPrimary, fontWeight: '700' },
               ]}
             >
-              {t('themeDark')}
+              {t('themeDark') || 'Dark'}
             </Text>
           </TouchableOpacity>
 
-          {/* Light Card */}
           <TouchableOpacity
             style={[
               styles.themeCard,
@@ -110,7 +149,7 @@ export function AppearanceView({ onBack }: AppearanceViewProps) {
                 backgroundColor: accentTintBackground,
               },
             ]}
-            onPress={() => setTheme('light')}
+            onPress={() => handleThemeChange('light')}
             activeOpacity={0.8}
           >
             <Ionicons
@@ -125,11 +164,10 @@ export function AppearanceView({ onBack }: AppearanceViewProps) {
                 theme === 'light' && { color: colors.textPrimary, fontWeight: '700' },
               ]}
             >
-              {t('themeLight')}
+              {t('themeLight') || 'Light'}
             </Text>
           </TouchableOpacity>
 
-          {/* Auto Card */}
           <TouchableOpacity
             style={[
               styles.themeCard,
@@ -139,7 +177,7 @@ export function AppearanceView({ onBack }: AppearanceViewProps) {
                 backgroundColor: accentTintBackground,
               },
             ]}
-            onPress={() => setTheme('auto')}
+            onPress={() => handleThemeChange('auto')}
             activeOpacity={0.8}
           >
             <Ionicons
@@ -154,14 +192,13 @@ export function AppearanceView({ onBack }: AppearanceViewProps) {
                 theme === 'auto' && { color: colors.textPrimary, fontWeight: '700' },
               ]}
             >
-              {t('themeAuto')}
+              {t('themeAuto') || 'Auto'}
             </Text>
           </TouchableOpacity>
         </View>
 
-        {/* ACCENT COLOR SECTION */}
         <Text style={[styles.sectionTitle, { fontSize: fonts.caption, color: colors.textMuted }]}>
-          {t('accentColor')}
+          {t('accentColor') || 'ACCENT COLOR'}
         </Text>
         <View style={styles.accentColorsRow}>
           {ACCENT_PRESETS.map((item) => {
@@ -169,7 +206,7 @@ export function AppearanceView({ onBack }: AppearanceViewProps) {
             return (
               <TouchableOpacity
                 key={item.id}
-                onPress={() => setAccentColor(item.color)}
+                onPress={() => handleAccentChange(item.color)}
                 style={styles.swatchTouch}
                 activeOpacity={0.7}
               >
@@ -192,9 +229,8 @@ export function AppearanceView({ onBack }: AppearanceViewProps) {
           })}
         </View>
 
-        {/* FONT SIZE SECTION */}
         <Text style={[styles.sectionTitle, { fontSize: fonts.caption, color: colors.textMuted }]}>
-          {t('fontSize')}
+          {t('fontSize') || 'FONT SIZE'}
         </Text>
         <View style={[styles.fontSizeContainer, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           {(['small', 'medium', 'large'] as FontSizeKey[]).map((sizeKey, idx) => {
@@ -209,7 +245,7 @@ export function AppearanceView({ onBack }: AppearanceViewProps) {
                     styles.fontSizeRow,
                     isSelected && { backgroundColor: accentTintBackground },
                   ]}
-                  onPress={() => setFontSize(sizeKey)}
+                  onPress={() => handleFontChange(sizeKey)}
                   activeOpacity={0.75}
                 >
                   <Text
@@ -219,7 +255,7 @@ export function AppearanceView({ onBack }: AppearanceViewProps) {
                       isSelected && { fontWeight: '700' },
                     ]}
                   >
-                    {t(labelKey)}
+                    {t(labelKey) || labelKey}
                   </Text>
                   {isSelected && (
                     <Ionicons name="checkmark" size={20} color={accentColor} />
@@ -230,7 +266,7 @@ export function AppearanceView({ onBack }: AppearanceViewProps) {
           })}
         </View>
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -241,9 +277,10 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 24,
-    paddingTop: Platform.OS === 'ios' ? 56 : 24,
-    paddingBottom: 24,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 20,
+    gap: 16,
   },
   backButton: {
     width: 38,
@@ -252,14 +289,13 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 16,
   },
   headerTitle: {
-    fontWeight: '700',
+    fontWeight: '800',
     letterSpacing: -0.3,
   },
   scrollContent: {
-    paddingHorizontal: 24,
+    paddingHorizontal: 20,
     paddingBottom: 40,
   },
   sectionTitle: {

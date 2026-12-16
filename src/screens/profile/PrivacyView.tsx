@@ -1,27 +1,66 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   StyleSheet,
   Text,
   View,
   TouchableOpacity,
   ScrollView,
-  SafeAreaView,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ChevronLeft } from 'lucide-react-native';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
+
+const STORAGE_KEY = '@aura_privacy_prefs';
+
+interface PrivacyPrefs {
+  shareUsage: boolean;
+  analytics: boolean;
+  personalizedAi: boolean;
+  biometrics: boolean;
+  twoFactor: boolean;
+}
+
+const DEFAULT_PRIVACY: PrivacyPrefs = {
+  shareUsage: false,
+  analytics: true,
+  personalizedAi: true,
+  biometrics: false,
+  twoFactor: false,
+};
 
 export function PrivacyView({ onBack }: { onBack: () => void }) {
   const { colors, fonts, accentColor } = useAppTheme();
-  const [shareUsage, setShareUsage] = useState(false);
-  const [analytics, setAnalytics] = useState(true);
-  const [personalizedAi, setPersonalizedAi] = useState(true);
-  const [biometrics, setBiometrics] = useState(false);
-  const [twoFactor, setTwoFactor] = useState(false);
+  const { t } = useLanguage();
+  const [prefs, setPrefs] = useState<PrivacyPrefs>(DEFAULT_PRIVACY);
+
+  useEffect(() => {
+    AsyncStorage.getItem(STORAGE_KEY)
+      .then((raw) => {
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          setPrefs((prev) => ({ ...prev, ...parsed }));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const togglePref = (key: keyof PrivacyPrefs) => {
+    setPrefs((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  };
 
   return (
-    <SafeAreaView style={[styles.safeContainer, { backgroundColor: colors.background }]}>
-      {/* Top Header */}
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.safeContainer, { backgroundColor: colors.background }]}
+    >
       <View style={styles.navBar}>
         <TouchableOpacity
           style={[styles.backButton, { backgroundColor: colors.surface, borderColor: colors.border }]}
@@ -31,7 +70,7 @@ export function PrivacyView({ onBack }: { onBack: () => void }) {
           <ChevronLeft size={20} color={colors.textPrimary} />
         </TouchableOpacity>
         <Text style={[styles.navTitle, { fontSize: fonts.title, color: colors.textPrimary }]}>
-          Privacy Settings
+          {t('Privacy Settings') || 'Privacy Settings'}
         </Text>
       </View>
 
@@ -40,99 +79,76 @@ export function PrivacyView({ onBack }: { onBack: () => void }) {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* DATA & PRIVACY SECTION */}
         <Text style={[styles.sectionHeader, { fontSize: fonts.caption, color: colors.textMuted }]}>
-          DATA & PRIVACY
+          {t('DATA & PRIVACY') || 'DATA & PRIVACY'}
         </Text>
         <View style={[styles.cardGroup, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={[styles.settingRow, { borderBottomColor: colors.border }]}>
             <View style={styles.textContainer}>
               <Text style={[styles.titleText, { fontSize: fonts.body, color: colors.textPrimary }]}>
-                Share Usage Data
+                {t('Share Usage Data') || 'Share Usage Data'}
               </Text>
               <Text style={[styles.subText, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-                Help improve Aura with anonymous data
+                {t('Help improve Aura with anonymous data') || 'Help improve Aura with anonymous data'}
               </Text>
             </View>
-            <ToggleSwitch
-              value={shareUsage}
-              onToggle={() => setShareUsage(!shareUsage)}
-              
-            />
+            <ToggleSwitch value={prefs.shareUsage} onToggle={() => togglePref('shareUsage')} />
           </View>
 
           <View style={[styles.settingRow, { borderBottomColor: colors.border }]}>
             <View style={styles.textContainer}>
               <Text style={[styles.titleText, { fontSize: fonts.body, color: colors.textPrimary }]}>
-                Analytics
+                {t('Analytics') || 'Analytics'}
               </Text>
               <Text style={[styles.subText, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-                Allow crash reports and diagnostics
+                {t('Allow crash reports and diagnostics') || 'Allow crash reports and diagnostics'}
               </Text>
             </View>
-            <ToggleSwitch
-              value={analytics}
-              onToggle={() => setAnalytics(!analytics)}
-              
-            />
+            <ToggleSwitch value={prefs.analytics} onToggle={() => togglePref('analytics')} />
           </View>
 
           <View style={[styles.settingRow, styles.noBorder]}>
             <View style={styles.textContainer}>
               <Text style={[styles.titleText, { fontSize: fonts.body, color: colors.textPrimary }]}>
-                Personalized AI
+                {t('Personalized AI') || 'Personalized AI'}
               </Text>
               <Text style={[styles.subText, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-                Use your history to improve responses
+                {t('Use your history to improve responses') || 'Use your history to improve responses'}
               </Text>
             </View>
-            <ToggleSwitch
-              value={personalizedAi}
-              onToggle={() => setPersonalizedAi(!personalizedAi)}
-              
-            />
+            <ToggleSwitch value={prefs.personalizedAi} onToggle={() => togglePref('personalizedAi')} />
           </View>
         </View>
 
-        {/* SECURITY SECTION */}
         <Text style={[styles.sectionHeader, { fontSize: fonts.caption, color: colors.textMuted }]}>
-          SECURITY
+          {t('SECURITY') || 'SECURITY'}
         </Text>
         <View style={[styles.cardGroup, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={[styles.settingRow, { borderBottomColor: colors.border }]}>
             <View style={styles.textContainer}>
               <Text style={[styles.titleText, { fontSize: fonts.body, color: colors.textPrimary }]}>
-                Face ID / Biometric
+                {t('Face ID / Biometric') || 'Face ID / Biometric'}
               </Text>
               <Text style={[styles.subText, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-                Lock app with biometric authentication
+                {t('Lock app with biometric authentication') || 'Lock app with biometric authentication'}
               </Text>
             </View>
-            <ToggleSwitch
-              value={biometrics}
-              onToggle={() => setBiometrics(!biometrics)}
-              
-            />
+            <ToggleSwitch value={prefs.biometrics} onToggle={() => togglePref('biometrics')} />
           </View>
 
           <View style={[styles.settingRow, styles.noBorder]}>
             <View style={styles.textContainer}>
               <Text style={[styles.titleText, { fontSize: fonts.body, color: colors.textPrimary }]}>
-                Two-Factor Auth
+                {t('Two-Factor Auth') || 'Two-Factor Auth'}
               </Text>
               <Text style={[styles.subText, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-                Add an extra layer of security
+                {t('Add an extra layer of security') || 'Add an extra layer of security'}
               </Text>
             </View>
-            <ToggleSwitch
-              value={twoFactor}
-              onToggle={() => setTwoFactor(!twoFactor)}
-              
-            />
+            <ToggleSwitch value={prefs.twoFactor} onToggle={() => togglePref('twoFactor')} />
           </View>
         </View>
 
-        {/* Bottom Encryption Disclaimer Box */}
         <View
           style={[
             styles.disclaimerBox,
@@ -143,7 +159,8 @@ export function PrivacyView({ onBack }: { onBack: () => void }) {
           ]}
         >
           <Text style={[styles.disclaimerText, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-            Your emotional data is encrypted end-to-end and stored locally on your device. We never sell your data.
+            {t('Your emotional data is encrypted end-to-end and stored locally on your device. We never sell your data.') ||
+              'Your emotional data is encrypted end-to-end and stored locally on your device. We never sell your data.'}
           </Text>
         </View>
       </ScrollView>

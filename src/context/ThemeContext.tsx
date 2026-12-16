@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
+import React, { createContext, useContext, useState, useEffect, useMemo, useCallback } from 'react';
+import { useColorScheme } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 export type ThemeMode = 'dark' | 'light' | 'auto';
@@ -28,6 +29,9 @@ export const ACCENT_PRESETS = [
   { id: 'orange', color: '#F59E0B' },
 ];
 
+const VALID_THEMES: ThemeMode[] = ['dark', 'light', 'auto'];
+const VALID_FONTS: FontSizeKey[] = ['small', 'medium', 'large'];
+
 const STORAGE_KEYS = {
   THEME: '@aura_theme_mode',
   ACCENT: '@aura_accent_color',
@@ -41,6 +45,11 @@ interface ThemeContextType {
   setAccentColor: (color: string) => void;
   fontSize: FontSizeKey;
   setFontSize: (size: FontSizeKey) => void;
+  hydratePreferences: (prefs?: {
+    theme?: string;
+    accentColor?: string;
+    fontSize?: string;
+  }) => void;
   fonts: FontScaleConfig;
   colors: {
     background: string;
@@ -53,17 +62,16 @@ interface ThemeContextType {
     accent: string;
     accentTint: string;
   };
-  t: (key: string) => string;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
+  const systemScheme = useColorScheme();
   const [theme, setThemeState] = useState<ThemeMode>('dark');
   const [accentColor, setAccentColorState] = useState<string>('#6366F1');
   const [fontSize, setFontSizeState] = useState<FontSizeKey>('medium');
 
-  // Load saved preferences on startup
   useEffect(() => {
     (async () => {
       try {
@@ -73,33 +81,57 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
           AsyncStorage.getItem(STORAGE_KEYS.FONT_SIZE),
         ]);
 
-        if (savedTheme) setThemeState(savedTheme as ThemeMode);
-        if (savedAccent) setAccentColorState(savedAccent);
-        if (savedFont) setFontSizeState(savedFont as FontSizeKey);
+        if (savedTheme && VALID_THEMES.includes(savedTheme as ThemeMode)) {
+          setThemeState(savedTheme as ThemeMode);
+        }
+        if (savedAccent && typeof savedAccent === 'string' && savedAccent.trim().length > 0) {
+          setAccentColorState(savedAccent);
+        }
+        if (savedFont && VALID_FONTS.includes(savedFont as FontSizeKey)) {
+          setFontSizeState(savedFont as FontSizeKey);
+        }
       } catch (err) {
         console.warn('Failed to load theme preferences from storage:', err);
       }
     })();
   }, []);
 
-  // Update & persist
-  const setTheme = (mode: ThemeMode) => {
+  const setTheme = useCallback((mode: ThemeMode) => {
+    if (!VALID_THEMES.includes(mode)) return;
     setThemeState(mode);
     AsyncStorage.setItem(STORAGE_KEYS.THEME, mode).catch(() => {});
-  };
+  }, []);
 
-  const setAccentColor = (color: string) => {
+  const setAccentColor = useCallback((color: string) => {
+    if (!color) return;
     setAccentColorState(color);
     AsyncStorage.setItem(STORAGE_KEYS.ACCENT, color).catch(() => {});
-  };
+  }, []);
 
-  const setFontSize = (size: FontSizeKey) => {
+  const setFontSize = useCallback((size: FontSizeKey) => {
+    if (!VALID_FONTS.includes(size)) return;
     setFontSizeState(size);
     AsyncStorage.setItem(STORAGE_KEYS.FONT_SIZE, size).catch(() => {});
-  };
+  }, []);
+
+  const hydratePreferences = useCallback(
+    (prefs?: { theme?: string; accentColor?: string; fontSize?: string }) => {
+      if (!prefs) return;
+      if (prefs.theme && VALID_THEMES.includes(prefs.theme as ThemeMode)) {
+        setTheme(prefs.theme as ThemeMode);
+      }
+      if (prefs.accentColor && prefs.accentColor.trim().length > 0) {
+        setAccentColor(prefs.accentColor);
+      }
+      if (prefs.fontSize && VALID_FONTS.includes(prefs.fontSize as FontSizeKey)) {
+        setFontSize(prefs.fontSize as FontSizeKey);
+      }
+    },
+    [setTheme, setAccentColor, setFontSize]
+  );
 
   const colors = useMemo(() => {
-    const isDark = theme === 'dark' || theme === 'auto';
+    const isDark = theme === 'auto' ? systemScheme !== 'light' : theme === 'dark';
     return {
       background: isDark ? '#070914' : '#F8FAFC',
       surface: isDark ? '#0E1325' : '#FFFFFF',
@@ -111,11 +143,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       accent: accentColor,
       accentTint: `${accentColor}1A`,
     };
-  }, [theme, accentColor]);
-
-  const t = (key: string): string => {
-  return key;
-};
+  }, [theme, systemScheme, accentColor]);
 
   const value = useMemo(
     () => ({
@@ -125,11 +153,11 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       setAccentColor,
       fontSize,
       setFontSize,
+      hydratePreferences,
       fonts: FONT_PRESETS[fontSize],
       colors,
-      t,
     }),
-    [theme, accentColor, fontSize, colors]
+    [theme, setTheme, accentColor, setAccentColor, fontSize, setFontSize, hydratePreferences, colors]
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

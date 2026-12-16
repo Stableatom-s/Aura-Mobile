@@ -4,10 +4,10 @@ import {
   Text,
   View,
   TouchableOpacity,
-  SafeAreaView,
   Animated,
   Easing,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { X, MicOff, PhoneOff, Volume2, VolumeX } from 'lucide-react-native';
 import * as Speech from 'expo-speech';
 import {
@@ -17,12 +17,14 @@ import {
 import { GlowingOrb } from '@/components/common/GlowingOrb';
 import { ScreenState } from '@/types';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
 import { apiService } from '@/services/apiService';
 
 interface VoiceCallViewProps {
   onBack: () => void;
   onNavigate: (screen: ScreenState) => void;
   detectedMood?: string;
+  onCreditsChange?: (credits: number) => void;
 }
 
 type AssistantState = 'initializing' | 'listening' | 'thinking' | 'speaking' | 'muted' | 'error';
@@ -30,9 +32,11 @@ type AssistantState = 'initializing' | 'listening' | 'thinking' | 'speaking' | '
 export function VoiceCallView({
   onBack,
   onNavigate,
-  detectedMood = 'Calm detected',
+  detectedMood = 'Calm',
+  onCreditsChange,
 }: VoiceCallViewProps) {
   const { colors, fonts, accentColor } = useAppTheme();
+  const { t } = useLanguage();
   const [assistantState, setAssistantState] = useState<AssistantState>('initializing');
   const [isMuted, setIsMuted] = useState(false);
   const [isSpeakerOn, setIsSpeakerOn] = useState(true);
@@ -185,12 +189,16 @@ export function VoiceCallView({
             if (!isMountedRef.current) return;
             fullResponse += chunk;
             setAssistantReply(fullResponse);
+          },
+          (creditsRemaining) => {
+            onCreditsChange?.(creditsRemaining);
           }
         );
 
         const finalReply =
           fullResponse.trim() || "I'm here with you. Could you share a little more?";
         setAssistantReply(finalReply);
+        apiService.logActivity('voice', 'Voice assistant turn completed');
 
         historyRef.current = [
           ...historyRef.current,
@@ -212,9 +220,7 @@ export function VoiceCallView({
                 startListening();
               }
             },
-            onStopped: () => {
-              // Handled by caller (mute, interrupt, or exit)
-            },
+            onStopped: () => {},
             onError: () => {
               if (isMountedRef.current) {
                 startListening();
@@ -222,7 +228,6 @@ export function VoiceCallView({
             },
           });
         } else {
-          // Speaker is off: pause briefly so user can read the subtitle, then resume listening
           setTimeout(() => {
             if (isMountedRef.current && stateRef.current === 'thinking') {
               startListening();
@@ -231,16 +236,24 @@ export function VoiceCallView({
         }
       } catch (err: any) {
         if (!isMountedRef.current) return;
+        if (err?.code === 'INSUFFICIENT_CREDITS' || err?.status === 402) {
+          onCreditsChange?.(0);
+          setStatus('muted');
+          setAssistantReply(
+            'You have used all your Aura credits. Top up credits in Aura Credits to continue.'
+          );
+          return;
+        }
         const msg = err?.message || 'Unable to reach Aura right now.';
         setAssistantReply(msg);
         setTimeout(() => {
-          if (isMountedRef.current) {
+          if (isMountedRef.current && stateRef.current !== 'muted') {
             startListening();
           }
         }, 2500);
       }
     },
-    [detectedMood, setStatus, startListening]
+    [detectedMood, onCreditsChange, setStatus, startListening]
   );
 
   useSpeechRecognitionEvent('start', () => {
@@ -276,7 +289,6 @@ export function VoiceCallView({
         hasSubmittedTurnRef.current = true;
         askAuraAndSpeak(pending);
       } else if (!isMutedRef.current) {
-        // Silence timeout with no speech captured -> keep assistant listening continuously
         setTimeout(() => {
           if (isMountedRef.current && stateRef.current === 'listening' && !isMutedRef.current) {
             startListening();
@@ -290,7 +302,7 @@ export function VoiceCallView({
     if (!isMountedRef.current) return;
     if (event.error === 'not-allowed') {
       setStatus('error');
-      setAssistantReply('Microphone permission denied. Please enable it in Android Settings.');
+      setAssistantReply('Microphone permission denied. Please enable it in device Settings.');
       return;
     }
 
@@ -372,19 +384,24 @@ export function VoiceCallView({
   };
 
   const statusConfig: Record<AssistantState, { emoji: string; label: string }> = {
-    initializing: { emoji: '🎙️', label: 'Starting mic...' },
-    listening: { emoji: '🎙️', label: 'Listening...' },
-    thinking: { emoji: '✨', label: 'Aura is thinking...' },
-    speaking: { emoji: '🔊', label: 'Aura is speaking (tap orb to interrupt)' },
-    muted: { emoji: '🔇', label: 'Microphone muted' },
-    error: { emoji: '⚠️', label: 'Tap orb to retry' },
+    initializing: { emoji: '🎙️', label: t('Starting mic...') || 'Starting mic...' },
+    listening: { emoji: '🎙️', label: t('Listening...') || 'Listening...' },
+    thinking: { emoji: '✨', label: t('Aura is thinking...') || 'Aura is thinking...' },
+    speaking: {
+      emoji: '🔊',
+      label: t('Aura is speaking (tap orb to interrupt)') || 'Aura is speaking (tap orb to interrupt)',
+    },
+    muted: { emoji: '🔇', label: t('Microphone muted') || 'Microphone muted' },
+    error: { emoji: '⚠️', label: t('Tap orb to retry') || 'Tap orb to retry' },
   };
 
   const currentBadge = statusConfig[assistantState];
 
   return (
-    <SafeAreaView style={[styles.safeContainer, { backgroundColor: colors.background }]}>
-      {/* Top Header Row */}
+    <SafeAreaView
+      edges={['top', 'bottom']}
+      style={[styles.safeContainer, { backgroundColor: colors.background }]}
+    >
       <View style={styles.topRow}>
         <View
           style={[
@@ -407,7 +424,6 @@ export function VoiceCallView({
         </TouchableOpacity>
       </View>
 
-      {/* Mood Detection Pill */}
       <View style={styles.moodBadgeContainer}>
         <View style={styles.moodPill}>
           <Text style={styles.moodEmoji}>😌</Text>
@@ -415,7 +431,6 @@ export function VoiceCallView({
         </View>
       </View>
 
-      {/* Center Cinematic Glowing Orb (Tap to interrupt & speak) */}
       <TouchableOpacity
         style={styles.orbCenter}
         onPress={handleOrbInterrupt}
@@ -424,7 +439,6 @@ export function VoiceCallView({
         <GlowingOrb size={88} />
       </TouchableOpacity>
 
-      {/* Audio Waveform Visualizer */}
       <View style={styles.waveformRow}>
         {waveHeights.map((animHeight, index) => (
           <Animated.View
@@ -440,7 +454,6 @@ export function VoiceCallView({
         ))}
       </View>
 
-      {/* Live Speech Transcript & Assistant Response */}
       <View style={styles.transcriptBox}>
         {Boolean(liveTranscript) && (
           <Text
@@ -454,11 +467,10 @@ export function VoiceCallView({
           style={[styles.whisperText, { fontSize: fonts.body, color: colors.textSecondary }]}
           numberOfLines={4}
         >
-          {assistantReply || 'Thinking...'}
+          {assistantReply || (t('Thinking...') || 'Thinking...')}
         </Text>
       </View>
 
-      {/* Call Actions Row */}
       <View style={styles.callControlsRow}>
         <TouchableOpacity
           style={styles.controlItem}
@@ -475,7 +487,7 @@ export function VoiceCallView({
             <MicOff size={22} color={isMuted ? '#EF4444' : colors.textPrimary} />
           </View>
           <Text style={[styles.controlLabel, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-            {isMuted ? 'Unmute' : 'Mute'}
+            {isMuted ? t('Unmute') || 'Unmute' : t('Mute') || 'Mute'}
           </Text>
         </TouchableOpacity>
 
@@ -488,7 +500,7 @@ export function VoiceCallView({
             <PhoneOff size={24} color="#FFFFFF" />
           </View>
           <Text style={[styles.controlLabel, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-            End
+            {t('End') || 'End'}
           </Text>
         </TouchableOpacity>
 
@@ -511,12 +523,11 @@ export function VoiceCallView({
             )}
           </View>
           <Text style={[styles.controlLabel, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-            {isSpeakerOn ? 'Speaker' : 'Muted Audio'}
+            {isSpeakerOn ? t('Speaker') || 'Speaker' : t('Muted Audio') || 'Muted Audio'}
           </Text>
         </TouchableOpacity>
       </View>
 
-      {/* Switch to Text Mode Button */}
       <View style={styles.textModeContainer}>
         <TouchableOpacity
           style={[styles.textModeBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
@@ -532,7 +543,7 @@ export function VoiceCallView({
           activeOpacity={0.75}
         >
           <Text style={[styles.textModeBtnText, { fontSize: fonts.caption, color: colors.textPrimary }]}>
-            Switch to Text Mode
+            {t('Switch to Text Mode') || 'Switch to Text Mode'}
           </Text>
         </TouchableOpacity>
       </View>
@@ -544,7 +555,7 @@ const styles = StyleSheet.create({
   safeContainer: {
     flex: 1,
     justifyContent: 'space-between',
-    paddingBottom: 80,
+    paddingBottom: 24,
   },
   topRow: {
     flexDirection: 'row',

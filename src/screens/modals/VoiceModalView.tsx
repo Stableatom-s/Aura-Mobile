@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, View, TouchableOpacity, Platform } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Mic, MicOff, X } from 'lucide-react-native';
 import { GlowingOrb } from '@/components/common/GlowingOrb';
 import { useAppTheme } from '@/context/ThemeContext';
+import { useLanguage } from '@/context/LanguageContext';
 
 interface VoiceModalViewProps {
   onClose: () => void;
@@ -10,11 +12,21 @@ interface VoiceModalViewProps {
 
 export function VoiceModalView({ onClose }: VoiceModalViewProps) {
   const [isListening, setIsListening] = useState(true);
+  const insets = useSafeAreaInsets();
   const { colors, fonts, accentColor } = useAppTheme();
+  const { t } = useLanguage();
 
   return (
-    <View style={[styles.overlay, { backgroundColor: colors.background }]}>
-      {/* Close Button */}
+    <View
+      style={[
+        styles.overlay,
+        {
+          backgroundColor: colors.background,
+          paddingTop: Math.max(insets.top + 12, Platform.OS === 'ios' ? 60 : 44),
+          paddingBottom: Math.max(insets.bottom + 16, Platform.OS === 'ios' ? 44 : 32),
+        },
+      ]}
+    >
       <TouchableOpacity
         style={[
           styles.closeBtn,
@@ -26,7 +38,6 @@ export function VoiceModalView({ onClose }: VoiceModalViewProps) {
         <X size={20} color={colors.textPrimary} />
       </TouchableOpacity>
 
-      {/* Visualizer Area */}
       <View style={styles.orbArea}>
         <GlowingOrb size={140} />
         <Text
@@ -35,11 +46,12 @@ export function VoiceModalView({ onClose }: VoiceModalViewProps) {
             { fontSize: fonts.subheading, color: colors.textSecondary },
           ]}
         >
-          {isListening ? 'Listening to your voice...' : 'Aura is speaking...'}
+          {isListening
+            ? t('Listening to your voice...') || 'Listening to your voice...'
+            : t('Aura is speaking...') || 'Aura is speaking...'}
         </Text>
       </View>
 
-      {/* Bottom Controls */}
       <View style={styles.bottomControls}>
         <TouchableOpacity
           style={[
@@ -64,7 +76,9 @@ export function VoiceModalView({ onClose }: VoiceModalViewProps) {
             { fontSize: fonts.caption, color: colors.textMuted },
           ]}
         >
-          Tap microphone to {isListening ? 'pause' : 'resume'}
+          {isListening
+            ? t('Tap microphone to pause') || 'Tap microphone to pause'
+            : t('Tap microphone to resume') || 'Tap microphone to resume'}
         </Text>
       </View>
     </View>
@@ -76,8 +90,6 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingTop: Platform.OS === 'ios' ? 60 : 44,
-    paddingBottom: Platform.OS === 'ios' ? 44 : 32,
     paddingHorizontal: 24,
   },
   closeBtn: {

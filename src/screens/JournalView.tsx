@@ -13,9 +13,13 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { apiService } from "@/services/apiService";
+import { StorageService } from "@/services/storage";
+import { useAppTheme } from "@/context/ThemeContext";
+import { useLanguage } from "@/context/LanguageContext";
 
 interface JournalViewProps {
   journals?: any[];
+  initialMood?: string | null;
   onRefreshJournals?: () => Promise<void> | void;
 }
 
@@ -84,9 +88,15 @@ function formatEntryDate(iso?: string): string {
   });
 }
 
-export function JournalView({ journals = [], onRefreshJournals }: JournalViewProps) {
+export function JournalView({
+  journals = [],
+  initialMood,
+  onRefreshJournals,
+}: JournalViewProps) {
+  const { colors, fonts, accentColor } = useAppTheme();
+  const { t } = useLanguage();
   const [activeTab, setActiveTab] = useState<"today" | "history">("today");
-  const [selectedMood, setSelectedMood] = useState<string>("Happy");
+  const [selectedMood, setSelectedMood] = useState<string>(initialMood || "Calm");
   const [answers, setAnswers] = useState<Record<PromptKey, string>>({
     smile: "",
     challenge: "",
@@ -103,6 +113,20 @@ export function JournalView({ journals = [], onRefreshJournals }: JournalViewPro
   const [loadingHistory, setLoadingHistory] = useState<boolean>(false);
 
   const headerDate = useMemo(() => formatHeaderDate(), []);
+
+  useEffect(() => {
+    if (initialMood && MOOD_OPTIONS.some((m) => m.id === initialMood)) {
+      setSelectedMood(initialMood);
+      return;
+    }
+    StorageService.getSelectedEmotion()
+      .then((savedMood) => {
+        if (savedMood && MOOD_OPTIONS.some((m) => m.id === savedMood)) {
+          setSelectedMood(savedMood);
+        }
+      })
+      .catch(() => {});
+  }, [initialMood]);
 
   const fetchCloudJournals = async () => {
     setLoadingHistory(true);
@@ -158,8 +182,9 @@ export function JournalView({ journals = [], onRefreshJournals }: JournalViewPro
   const handleGenerateReflection = async () => {
     if (!hasAnyContent) {
       Alert.alert(
-        "Add a reflection first",
-        "Write in at least one prompt or the free write box before generating your AI reflection."
+        t("Add a reflection first") || "Add a reflection first",
+        t("Write in at least one prompt or the free write box before generating your AI reflection.") ||
+          "Write in at least one prompt or the free write box before generating your AI reflection."
       );
       return;
     }
@@ -174,7 +199,6 @@ export function JournalView({ journals = [], onRefreshJournals }: JournalViewPro
     let streamedInsight = "";
 
     try {
-      // 1. Stream personalized AI reflection from Gemini
       await apiService.streamChatMessage(
         {
           moodContext: selectedMood,
@@ -186,17 +210,29 @@ export function JournalView({ journals = [], onRefreshJournals }: JournalViewPro
         }
       );
     } catch {
-      // Fallback reflection if offline or rate-limited
       streamedInsight = `Taking time to check in with your ${selectedMood.toLowerCase()} mood shows meaningful self-awareness. Hold onto the small wins you noted today and give yourself grace through the challenges.`;
       setAiReflection(streamedInsight);
     }
 
-    // 2. Save entry to MongoDB (/api/journal) & trigger live telemetry / safety check
-    try {
-      const fullSavedText = streamedInsight
-        ? `${compiledText}\n\n✨ Aura Reflection:\n${streamedInsight}`
-        : compiledText;
+    const fullSavedText = streamedInsight
+      ? `${compiledText}\n\n✨ Aura Reflection:\n${streamedInsight}`
+      : compiledText;
 
+    const nowIso = new Date().toISOString();
+    const localRecord = {
+      id: `local-${Date.now()}`,
+      date: nowIso,
+      createdAt: nowIso,
+      mood: selectedMood,
+      title: `${selectedMood} Reflection`,
+      preview: fullSavedText,
+      words: fullSavedText.split(/\s+/).filter(Boolean).length,
+      tags: [selectedMood.toLowerCase(), "daily-journal"],
+    };
+
+    await StorageService.saveJournal(localRecord);
+
+    try {
       await apiService.createJournalEntry({
         emotion: selectedMood,
         reflectionText: fullSavedText,
@@ -204,34 +240,48 @@ export function JournalView({ journals = [], onRefreshJournals }: JournalViewPro
       });
 
       setSavedBanner(true);
+      setAnswers({ smile: "", challenge: "", grateful: "", achievement: "" });
+      setFreeWrite("");
       await fetchCloudJournals();
       await onRefreshJournals?.();
     } catch (err: any) {
-      Alert.alert("Saved locally", err?.message || "Could not sync journal to cloud.");
+      setSavedBanner(true);
+      await onRefreshJournals?.();
+      Alert.alert(
+        t("Saved locally") || "Saved locally",
+        err?.message || t("Could not sync journal to cloud.") || "Could not sync journal to cloud."
+      );
     } finally {
       setIsGenerating(false);
     }
   };
 
   const handleDeleteEntry = (entryId: string) => {
-    Alert.alert("Delete entry", "Remove this journal entry from your history?", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: async () => {
-          try {
-            await apiService.deleteJournalEntry(entryId);
+    Alert.alert(
+      t("Delete entry") || "Delete entry",
+      t("Remove this journal entry from your history?") || "Remove this journal entry from your history?",
+      [
+        { text: t("Cancel") || "Cancel", style: "cancel" },
+        {
+          text: t("Delete") || "Delete",
+          style: "destructive",
+          onPress: async () => {
+            await StorageService.deleteJournal(entryId);
             setCloudEntries((prev) =>
               prev.filter((item) => String(item._id || item.id) !== entryId)
             );
+            try {
+              if (!entryId.startsWith("local-")) {
+                await apiService.deleteJournalEntry(entryId);
+              }
+            } catch {
+              // Already removed locally
+            }
             await onRefreshJournals?.();
-          } catch {
-            Alert.alert("Error", "Failed to delete journal entry.");
-          }
+          },
         },
-      },
-    ]);
+      ]
+    );
   };
 
   const mergedHistory = useMemo(() => {
@@ -245,11 +295,13 @@ export function JournalView({ journals = [], onRefreshJournals }: JournalViewPro
 
   return (
     <KeyboardAvoidingView
-      style={styles.root}
+      style={[styles.root, { backgroundColor: colors.background }]}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      {/* Ambient Top Glow */}
-      <View style={styles.topGlow} pointerEvents="none" />
+      <View
+        style={[styles.topGlow, { backgroundColor: `${accentColor}24` }]}
+        pointerEvents="none"
+      />
 
       <ScrollView
         style={styles.scroll}
@@ -257,19 +309,35 @@ export function JournalView({ journals = [], onRefreshJournals }: JournalViewPro
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Header */}
-        <Text style={styles.dateSubtitle}>{headerDate}</Text>
-        <Text style={styles.pageTitle}>Daily Journal</Text>
+        <Text style={[styles.dateSubtitle, { fontSize: fonts.caption, color: colors.textMuted }]}>
+          {headerDate}
+        </Text>
+        <Text style={[styles.pageTitle, { fontSize: fonts.header, color: colors.textPrimary }]}>
+          {t("Daily Journal") || "Daily Journal"}
+        </Text>
 
-        {/* Segmented Tab Control: Today | History */}
-        <View style={styles.tabContainer}>
+        <View
+          style={[
+            styles.tabContainer,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
           <TouchableOpacity
             activeOpacity={0.85}
             onPress={() => setActiveTab("today")}
-            style={[styles.tabPill, activeTab === "today" && styles.tabPillActive]}
+            style={[
+              styles.tabPill,
+              activeTab === "today" && { backgroundColor: accentColor },
+            ]}
           >
-            <Text style={[styles.tabText, activeTab === "today" && styles.tabTextActive]}>
-              Today
+            <Text
+              style={[
+                styles.tabText,
+                { fontSize: fonts.body, color: activeTab === "today" ? "#FFFFFF" : colors.textSecondary },
+                activeTab === "today" && { fontWeight: "700" },
+              ]}
+            >
+              {t("Today") || "Today"}
             </Text>
           </TouchableOpacity>
 
@@ -279,19 +347,29 @@ export function JournalView({ journals = [], onRefreshJournals }: JournalViewPro
               setActiveTab("history");
               fetchCloudJournals();
             }}
-            style={[styles.tabPill, activeTab === "history" && styles.tabPillActive]}
+            style={[
+              styles.tabPill,
+              activeTab === "history" && { backgroundColor: accentColor },
+            ]}
           >
-            <Text style={[styles.tabText, activeTab === "history" && styles.tabTextActive]}>
-              History
+            <Text
+              style={[
+                styles.tabText,
+                { fontSize: fonts.body, color: activeTab === "history" ? "#FFFFFF" : colors.textSecondary },
+                activeTab === "history" && { fontWeight: "700" },
+              ]}
+            >
+              {t("History") || "History"}
             </Text>
           </TouchableOpacity>
         </View>
 
         {activeTab === "today" ? (
           <>
-            {/* Mood Selector Card */}
-            <View style={styles.card}>
-              <Text style={styles.cardLabel}>How's your mood?</Text>
+            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+              <Text style={[styles.cardLabel, { fontSize: fonts.caption, color: colors.textSecondary }]}>
+                {t("How's your mood?") || "How's your mood?"}
+              </Text>
               <View style={styles.moodRow}>
                 {MOOD_OPTIONS.map((item) => {
                   const isSelected = selectedMood === item.id;
@@ -301,11 +379,16 @@ export function JournalView({ journals = [], onRefreshJournals }: JournalViewPro
                       activeOpacity={0.8}
                       onPress={() => {
                         setSelectedMood(item.id);
+                        StorageService.saveSelectedEmotion(item.id);
                         apiService.logActivity("mood", `Journal mood: ${item.id}`, {
                           mood: item.id,
                         });
                       }}
-                      style={[styles.moodButton, isSelected && styles.moodButtonSelected]}
+                      style={[
+                        styles.moodButton,
+                        { backgroundColor: colors.background, borderColor: colors.border },
+                        isSelected && { borderColor: accentColor, backgroundColor: `${accentColor}1A` },
+                      ]}
                     >
                       <Text style={styles.moodEmoji}>{item.emoji}</Text>
                     </TouchableOpacity>
@@ -314,30 +397,41 @@ export function JournalView({ journals = [], onRefreshJournals }: JournalViewPro
               </View>
             </View>
 
-            {/* 4 Guided Reflection Cards */}
             {PROMPT_FIELDS.map((field) => (
-              <View key={field.key} style={styles.card}>
+              <View
+                key={field.key}
+                style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              >
                 <View style={styles.promptHeader}>
                   <Text style={styles.promptEmoji}>{field.emoji}</Text>
-                  <Text style={styles.promptTitle}>{field.title}</Text>
+                  <Text style={[styles.promptTitle, { fontSize: fonts.caption + 1, color: colors.textSecondary }]}>
+                    {t(field.title) || field.title}
+                  </Text>
                 </View>
                 <TextInput
                   value={answers[field.key]}
                   onChangeText={(val) => handleAnswerChange(field.key, val)}
-                  placeholder={field.placeholder}
-                  placeholderTextColor="#6B728E"
+                  placeholder={t(field.placeholder) || field.placeholder}
+                  placeholderTextColor={colors.textMuted}
                   multiline
                   textAlignVertical="top"
-                  style={styles.promptInput}
+                  style={[styles.promptInput, { fontSize: fonts.body, color: colors.textPrimary }]}
                 />
               </View>
             ))}
 
-            {/* Free Write Card */}
-            <View style={[styles.card, styles.freeWriteCard]}>
+            <View
+              style={[
+                styles.card,
+                styles.freeWriteCard,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
               <View style={styles.promptHeader}>
-                <Ionicons name="pencil-outline" size={15} color="#8E95B2" />
-                <Text style={styles.promptTitle}>Free write</Text>
+                <Ionicons name="pencil-outline" size={15} color={colors.textMuted} />
+                <Text style={[styles.promptTitle, { fontSize: fonts.caption + 1, color: colors.textSecondary }]}>
+                  {t("Free write") || "Free write"}
+                </Text>
               </View>
               <TextInput
                 value={freeWrite}
@@ -345,22 +439,27 @@ export function JournalView({ journals = [], onRefreshJournals }: JournalViewPro
                   setFreeWrite(val);
                   if (savedBanner) setSavedBanner(false);
                 }}
-                placeholder="Write freely about your day — no structure needed..."
-                placeholderTextColor="#6B728E"
+                placeholder={
+                  t("Write freely about your day — no structure needed...") ||
+                  "Write freely about your day — no structure needed..."
+                }
+                placeholderTextColor={colors.textMuted}
                 multiline
                 textAlignVertical="top"
-                style={styles.freeWriteInput}
+                style={[styles.freeWriteInput, { fontSize: fonts.body, color: colors.textPrimary }]}
               />
             </View>
 
-            {/* Generate AI Reflection Button */}
             <TouchableOpacity
               activeOpacity={0.88}
               onPress={handleGenerateReflection}
               disabled={isGenerating}
               style={[
                 styles.generateButton,
-                hasAnyContent && styles.generateButtonReady,
+                {
+                  backgroundColor: hasAnyContent ? accentColor : `${accentColor}66`,
+                  borderColor: accentColor,
+                },
                 isGenerating && styles.generateButtonDisabled,
               ]}
             >
@@ -369,44 +468,58 @@ export function JournalView({ journals = [], onRefreshJournals }: JournalViewPro
               ) : (
                 <Ionicons name="sparkles-outline" size={18} color="#FFFFFF" />
               )}
-              <Text style={styles.generateButtonText}>
-                {isGenerating ? "Generating AI Reflection..." : "Generate AI Reflection"}
+              <Text style={[styles.generateButtonText, { fontSize: fonts.body }]}>
+                {isGenerating
+                  ? t("Generating AI Reflection...") || "Generating AI Reflection..."
+                  : t("Generate AI Reflection") || "Generate AI Reflection"}
               </Text>
             </TouchableOpacity>
 
-            {/* Streamed AI Reflection Result Card */}
             {aiReflection ? (
-              <View style={styles.reflectionCard}>
+              <View
+                style={[
+                  styles.reflectionCard,
+                  { backgroundColor: colors.surface, borderColor: `${accentColor}66` },
+                ]}
+              >
                 <View style={styles.reflectionHeader}>
                   <View style={styles.reflectionTitleRow}>
-                    <Ionicons name="sparkles" size={15} color="#A78BFA" />
-                    <Text style={styles.reflectionTitle}>Aura AI Reflection</Text>
+                    <Ionicons name="sparkles" size={15} color={accentColor} />
+                    <Text style={[styles.reflectionTitle, { fontSize: fonts.caption + 1, color: accentColor }]}>
+                      {t("Aura AI Reflection") || "Aura AI Reflection"}
+                    </Text>
                   </View>
                   {savedBanner && (
                     <View style={styles.savedBadge}>
                       <Ionicons name="checkmark-circle" size={13} color="#34D399" />
-                      <Text style={styles.savedBadgeText}>Saved</Text>
+                      <Text style={styles.savedBadgeText}>{t("Saved") || "Saved"}</Text>
                     </View>
                   )}
                 </View>
-                <Text style={styles.reflectionBody}>{aiReflection}</Text>
+                <Text style={[styles.reflectionBody, { fontSize: fonts.body, color: colors.textPrimary }]}>
+                  {aiReflection}
+                </Text>
               </View>
             ) : null}
           </>
         ) : (
-          /* History Tab */
           <View style={styles.historyList}>
             {loadingHistory && mergedHistory.length === 0 ? (
-              <View style={styles.emptyState}>
-                <ActivityIndicator size="small" color="#7C6BFF" />
-                <Text style={styles.emptySubtitle}>Loading your journal entries...</Text>
+              <View style={[styles.emptyState, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <ActivityIndicator size="small" color={accentColor} />
+                <Text style={[styles.emptySubtitle, { color: colors.textMuted }]}>
+                  {t("Loading your journal entries...") || "Loading your journal entries..."}
+                </Text>
               </View>
             ) : mergedHistory.length === 0 ? (
-              <View style={styles.emptyState}>
-                <Ionicons name="book-outline" size={32} color="#6B728E" />
-                <Text style={styles.emptyTitle}>No journal entries yet</Text>
-                <Text style={styles.emptySubtitle}>
-                  Switch to Today to log your mood and generate your first AI reflection.
+              <View style={[styles.emptyState, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <Ionicons name="book-outline" size={32} color={colors.textMuted} />
+                <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+                  {t("No journal entries yet") || "No journal entries yet"}
+                </Text>
+                <Text style={[styles.emptySubtitle, { color: colors.textMuted }]}>
+                  {t("Switch to Today to log your mood and generate your first AI reflection.") ||
+                    "Switch to Today to log your mood and generate your first AI reflection."}
                 </Text>
               </View>
             ) : (
@@ -417,34 +530,37 @@ export function JournalView({ journals = [], onRefreshJournals }: JournalViewPro
                   (m) => m.id.toLowerCase() === String(emotion).toLowerCase()
                 );
                 const body =
-                  entry.reflectionText || entry.content || entry.text || "";
+                  entry.reflectionText || entry.preview || entry.content || entry.text || "";
 
                 return (
-                  <View key={entryId} style={styles.card}>
+                  <View
+                    key={entryId}
+                    style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}
+                  >
                     <View style={styles.historyCardHeader}>
-                      <View style={styles.historyMoodBadge}>
-                        <Text style={styles.historyMoodEmoji}>
-                          {moodObj?.emoji || "✨"}
+                      <View style={[styles.historyMoodBadge, { backgroundColor: colors.background }]}>
+                        <Text style={styles.historyMoodEmoji}>{moodObj?.emoji || "✨"}</Text>
+                        <Text style={[styles.historyMoodLabel, { color: colors.textPrimary }]}>
+                          {t(emotion) || emotion}
                         </Text>
-                        <Text style={styles.historyMoodLabel}>{emotion}</Text>
                       </View>
 
                       <View style={styles.historyRightRow}>
-                        <Text style={styles.historyDate}>
+                        <Text style={[styles.historyDate, { color: colors.textMuted }]}>
                           {formatEntryDate(entry.createdAt || entry.date)}
                         </Text>
-                        {entry._id ? (
-                          <TouchableOpacity
-                            onPress={() => handleDeleteEntry(String(entry._id))}
-                            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                          >
-                            <Ionicons name="trash-outline" size={15} color="#6B728E" />
-                          </TouchableOpacity>
-                        ) : null}
+                        <TouchableOpacity
+                          onPress={() => handleDeleteEntry(entryId)}
+                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        >
+                          <Ionicons name="trash-outline" size={15} color={colors.textMuted} />
+                        </TouchableOpacity>
                       </View>
                     </View>
 
-                    <Text style={styles.historyBody}>{body}</Text>
+                    <Text style={[styles.historyBody, { fontSize: fonts.body, color: colors.textSecondary }]}>
+                      {body}
+                    </Text>
                   </View>
                 );
               })
@@ -461,7 +577,6 @@ export default JournalView;
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: "#090B1A",
   },
   topGlow: {
     position: "absolute",
@@ -470,36 +585,29 @@ const styles = StyleSheet.create({
     width: 260,
     height: 260,
     borderRadius: 130,
-    backgroundColor: "rgba(124, 107, 255, 0.14)",
   },
   scroll: {
     flex: 1,
   },
   scrollContent: {
     paddingHorizontal: 18,
-    paddingTop: 14,
+    paddingTop: 12,
     paddingBottom: 110,
   },
   dateSubtitle: {
-    fontSize: 13,
     fontWeight: "500",
-    color: "#8E95B2",
     marginBottom: 4,
   },
   pageTitle: {
-    fontSize: 28,
     fontWeight: "800",
-    color: "#FFFFFF",
     letterSpacing: -0.4,
     marginBottom: 18,
   },
   tabContainer: {
     flexDirection: "row",
-    backgroundColor: "#14172E",
     borderRadius: 999,
     padding: 4,
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.06)",
     marginBottom: 18,
   },
   tabPill: {
@@ -509,35 +617,17 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  tabPillActive: {
-    backgroundColor: "#7C6BFF",
-    shadowColor: "#7C6BFF",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    elevation: 4,
-  },
   tabText: {
-    fontSize: 14,
     fontWeight: "600",
-    color: "#8E95B2",
-  },
-  tabTextActive: {
-    color: "#FFFFFF",
-    fontWeight: "700",
   },
   card: {
-    backgroundColor: "#14172E",
     borderRadius: 18,
     padding: 16,
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.06)",
   },
   cardLabel: {
-    fontSize: 13,
     fontWeight: "600",
-    color: "#9AA1BE",
     marginBottom: 14,
   },
   moodRow: {
@@ -550,15 +640,9 @@ const styles = StyleSheet.create({
     aspectRatio: 1,
     maxWidth: 48,
     borderRadius: 14,
-    backgroundColor: "#1C203B",
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1.5,
-    borderColor: "rgba(255, 255, 255, 0.05)",
-  },
-  moodButtonSelected: {
-    backgroundColor: "#252A4E",
-    borderColor: "#7C6BFF",
   },
   moodEmoji: {
     fontSize: 22,
@@ -573,13 +657,9 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   promptTitle: {
-    fontSize: 13.5,
     fontWeight: "600",
-    color: "#9AA1BE",
   },
   promptInput: {
-    fontSize: 14.5,
-    color: "#F3F4F6",
     minHeight: 38,
     padding: 0,
     lineHeight: 20,
@@ -588,15 +668,12 @@ const styles = StyleSheet.create({
     minHeight: 165,
   },
   freeWriteInput: {
-    fontSize: 14.5,
-    color: "#F3F4F6",
     minHeight: 115,
     padding: 0,
     lineHeight: 21,
   },
   generateButton: {
     marginTop: 6,
-    backgroundColor: "#3B387E",
     borderRadius: 18,
     paddingVertical: 16,
     paddingHorizontal: 20,
@@ -605,27 +682,19 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 10,
     borderWidth: 1,
-    borderColor: "rgba(124, 107, 255, 0.35)",
-  },
-  generateButtonReady: {
-    backgroundColor: "#5E54D6",
-    borderColor: "#8C7EFF",
   },
   generateButtonDisabled: {
     opacity: 0.7,
   },
   generateButtonText: {
-    fontSize: 15,
     fontWeight: "700",
     color: "#FFFFFF",
   },
   reflectionCard: {
     marginTop: 16,
-    backgroundColor: "#191D3A",
     borderRadius: 18,
     padding: 16,
     borderWidth: 1,
-    borderColor: "rgba(124, 107, 255, 0.35)",
   },
   reflectionHeader: {
     flexDirection: "row",
@@ -639,9 +708,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   reflectionTitle: {
-    fontSize: 13.5,
     fontWeight: "700",
-    color: "#C4B5FD",
   },
   savedBadge: {
     flexDirection: "row",
@@ -658,8 +725,6 @@ const styles = StyleSheet.create({
     color: "#34D399",
   },
   reflectionBody: {
-    fontSize: 14,
-    color: "#E5E7EB",
     lineHeight: 21,
   },
   historyList: {
@@ -675,7 +740,6 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    backgroundColor: "#1E2342",
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
@@ -686,7 +750,6 @@ const styles = StyleSheet.create({
   historyMoodLabel: {
     fontSize: 12,
     fontWeight: "700",
-    color: "#E5E7EB",
   },
   historyRightRow: {
     flexDirection: "row",
@@ -695,32 +758,25 @@ const styles = StyleSheet.create({
   },
   historyDate: {
     fontSize: 11.5,
-    color: "#8E95B2",
   },
   historyBody: {
-    fontSize: 13.5,
-    color: "#D1D5DB",
     lineHeight: 20,
   },
   emptyState: {
-    backgroundColor: "#14172E",
     borderRadius: 18,
     padding: 32,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1,
-    borderColor: "rgba(255, 255, 255, 0.06)",
     gap: 8,
   },
   emptyTitle: {
     fontSize: 15,
     fontWeight: "700",
-    color: "#E5E7EB",
     marginTop: 4,
   },
   emptySubtitle: {
     fontSize: 13,
-    color: "#8E95B2",
     textAlign: "center",
     lineHeight: 19,
   },

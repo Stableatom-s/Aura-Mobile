@@ -1,11 +1,20 @@
 import React, { useEffect, useRef } from "react";
 import { StyleSheet, Text, View, Animated, Easing } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { GlowingOrb } from "@/components/common/GlowingOrb";
 import { useAppTheme } from "@/context/ThemeContext";
+import { useLanguage } from "@/context/LanguageContext";
 
 export function SplashView({ onNext }: { onNext: () => void }) {
   const fadeAnim = useRef(new Animated.Value(1)).current;
+  const onNextRef = useRef(onNext);
+  const insets = useSafeAreaInsets();
   const { colors, fonts, accentColor } = useAppTheme();
+  const { t } = useLanguage();
+
+  useEffect(() => {
+    onNextRef.current = onNext;
+  }, [onNext]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -15,17 +24,22 @@ export function SplashView({ onNext }: { onNext: () => void }) {
         easing: Easing.out(Easing.ease),
         useNativeDriver: true,
       }).start(() => {
-        onNext();
+        onNextRef.current();
       });
-    }, 2000);
+    }, 1800);
     return () => clearTimeout(timer);
-  }, [fadeAnim, onNext]);
+  }, [fadeAnim]);
 
   return (
     <Animated.View
       style={[
         styles.wrapper,
-        { backgroundColor: colors.background, opacity: fadeAnim },
+        {
+          backgroundColor: colors.background,
+          opacity: fadeAnim,
+          paddingTop: Math.max(insets.top + 20, 44),
+          paddingBottom: Math.max(insets.bottom + 24, 44),
+        },
       ]}
     >
       <View style={styles.center}>
@@ -44,7 +58,7 @@ export function SplashView({ onNext }: { onNext: () => void }) {
             { fontSize: fonts.caption, color: accentColor },
           ]}
         >
-          ALWAYS HERE. ALWAYS LISTENING.
+          {t('ALWAYS HERE. ALWAYS LISTENING.') || 'ALWAYS HERE. ALWAYS LISTENING.'}
         </Text>
       </View>
       <Text
@@ -53,7 +67,7 @@ export function SplashView({ onNext }: { onNext: () => void }) {
           { fontSize: fonts.caption, color: colors.textMuted },
         ]}
       >
-        Your companion for every emotion.
+        {t('Your companion for every emotion.') || 'Your companion for every emotion.'}
       </Text>
     </Animated.View>
   );
@@ -64,7 +78,6 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: "space-between",
     alignItems: "center",
-    paddingVertical: 50,
   },
   center: {
     flex: 1,

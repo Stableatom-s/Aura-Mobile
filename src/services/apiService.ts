@@ -2,17 +2,17 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
-// Set EXPO_PUBLIC_API_URL in root .env (e.g. https://aura-mobile-pi.vercel.app/api) for physical devices
-const DEV_LAN_IP = '192.168.1.100';
-const USE_PHYSICAL_DEVICE = true;
-
-const FALLBACK_BASE_URL = Platform.select({
-  android: USE_PHYSICAL_DEVICE ? `http://${DEV_LAN_IP}:5001/api` : 'http://10.0.2.2:5001/api',
+const PRODUCTION_API_URL = 'https://aura-mobile-pi.vercel.app/api';
+const LOCAL_DEV_API_URL = Platform.select({
+  android: 'http://10.0.2.2:5001/api',
   ios: 'http://localhost:5001/api',
   default: 'http://localhost:5001/api',
-});
+})!;
 
-export const BASE_URL = (process.env.EXPO_PUBLIC_API_URL || FALLBACK_BASE_URL!).replace(/\/$/, '');
+export const BASE_URL = (
+  process.env.EXPO_PUBLIC_API_URL ||
+  (__DEV__ ? LOCAL_DEV_API_URL : PRODUCTION_API_URL)
+).replace(/\/$/, '');
 
 const TOKEN_KEY = '@aura_session_token';
 
@@ -195,12 +195,13 @@ export const apiService = {
     data: {
       fullName?: string;
       gender?: string;
+      onboardingCompleted?: boolean;
       dateOfBirth?: { month: string; day: number; year: number };
       preferences?: {
         theme?: 'dark' | 'light' | 'auto';
         accentColor?: string;
         fontSize?: 'small' | 'medium' | 'large';
-        language?: 'en' | 'hi';
+        language?: string;
         dailyReminders?: boolean;
         hapticFeedback?: boolean;
       };
