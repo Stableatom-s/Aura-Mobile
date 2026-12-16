@@ -2,8 +2,6 @@ import { Router, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import { requireAuth, AuthRequest } from '../middleware/auth.js';
 import { User } from '../models/User.js';
-import { ActivityLog } from '../models/ActivityLog.js';
-import { evaluateSafetySignal } from '../utils/safetyDetector.js';
 
 const router = Router();
 const BYPASS_CREDITS = process.env.BYPASS_CREDITS !== 'false';
@@ -12,7 +10,7 @@ const TESTING_CREDITS = 9999;
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured on server');
+    throw new Error('GEMINI_API_KEY is not configured in environment variables');
   }
   return new GoogleGenAI({ apiKey });
 }
@@ -34,36 +32,12 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
     return;
   }
 
-  try {
-    await evaluateSafetySignal({
-      userId: req.userId,
-      source: 'chat',
-      text: String(message),
-    });
-  } catch (err) {
-    console.warn('Safety signal evaluation failed:', err);
-  }
-
-  const deviceName = String(
-    req.body?.deviceName || req.headers['x-device-name'] || ''
-  ).trim();
-  const appVersion = String(
-    req.body?.appVersion || req.headers['x-app-version'] || ''
-  ).trim();
-
   let chargedCredits = TESTING_CREDITS;
 
   if (!BYPASS_CREDITS) {
     const chargedUser = await User.findOneAndUpdate(
       { _id: req.userId, credits: { $gte: 1 } },
-      {
-        $inc: { credits: -1 },
-        $set: {
-          lastActiveAt: new Date(),
-          ...(deviceName ? { deviceName } : {}),
-          ...(appVersion ? { appVersion } : {}),
-        },
-      },
+      { $inc: { credits: -1 } },
       { new: true }
     );
 
@@ -78,14 +52,6 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
     }
 
     chargedCredits = chargedUser.credits;
-  } else {
-    await User.findByIdAndUpdate(req.userId, {
-      $set: {
-        lastActiveAt: new Date(),
-        ...(deviceName ? { deviceName } : {}),
-        ...(appVersion ? { appVersion } : {}),
-      },
-    }).catch(() => {});
   }
 
   res.setHeader('Content-Type', 'text/event-stream');
@@ -99,7 +65,11 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
     clientClosed = true;
   });
 
-  const candidateModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+  const candidateModels = [
+    'gemini-3.8-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-4-hydrogen',
+  ];
 
   try {
     const ai = getGeminiClient();
@@ -151,7 +121,12 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
         const status = err?.status;
         const msg = String(err?.message || '');
         const canFallback =
-          status === 503 || status === 429 || status === 404 || msg.includes('503') || msg.includes('404');
+          status === 503 ||
+          status === 429 ||
+          status === 404 ||
+          msg.includes('503') ||
+          msg.includes('429') ||
+          msg.includes('404');
 
         if (canFallback) {
           console.warn(`Model ${modelName} unavailable (${status || 'error'}), trying fallback...`);
@@ -164,23 +139,6 @@ router.post('/stream', requireAuth, async (req: AuthRequest, res: Response): Pro
     if (!streamSuccess) {
       throw lastError || new Error('All AI models are temporarily busy.');
     }
-
-    const activeUser = await User.findById(req.userId)
-      .select('fullName email deviceName appVersion')
-      .lean();
-
-    await ActivityLog.create({
-      userId: req.userId,
-      userName: (activeUser as any)?.fullName || 'Aura Member',
-      userEmail: (activeUser as any)?.email || '',
-      type: 'chat',
-      summary: `Chatted with Aura${moodContext ? ` (Mood: ${moodContext})` : ''}`,
-      metadata: {
-        mood: moodContext || null,
-        deviceName: deviceName || (activeUser as any)?.deviceName || '',
-        appVersion: appVersion || (activeUser as any)?.appVersion || '',
-      },
-    }).catch(() => {});
 
     if (!clientClosed) {
       res.write(`data: ${JSON.stringify({ creditsRemaining: chargedCredits })}\n\n`);
