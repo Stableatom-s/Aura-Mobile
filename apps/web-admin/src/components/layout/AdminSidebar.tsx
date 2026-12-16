@@ -8,15 +8,15 @@ import {
   ScrollText,
   Sparkles,
 } from "lucide-react";
-import { ROLES, type RoleKey, type Perm } from "../../data";
+import { type RoleKey, type Perm } from "../../data";
 
 export type ViewKey = "overview" | "users" | "live" | "safety" | "revenue" | "team" | "audit";
 
 interface AdminSidebarProps {
   currentView: ViewKey;
   onNavigate: (view: ViewKey) => void;
-  activeRole: RoleKey;
-  onRoleChange: (role: RoleKey) => void;
+  activeRole?: RoleKey;
+  onRoleChange?: (role: RoleKey) => void;
   openFlagsCount?: number;
   can: (perm: Perm) => boolean;
 }
@@ -24,8 +24,6 @@ interface AdminSidebarProps {
 export function AdminSidebar({
   currentView,
   onNavigate,
-  activeRole,
-  onRoleChange,
   openFlagsCount = 0,
   can,
 }: AdminSidebarProps) {
@@ -97,27 +95,6 @@ export function AdminSidebar({
           );
         })}
       </nav>
-
-      {/* Bottom Role selector */}
-      <div className="mt-auto pt-4 border-t border-white/[0.06]">
-        <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Viewing as</p>
-        <div className="relative mt-1.5">
-          <select
-            value={activeRole}
-            onChange={(e) => onRoleChange(e.target.value as RoleKey)}
-            className="w-full appearance-none rounded-xl border border-white/10 bg-[#0C1126] px-3 py-2 text-xs font-medium text-slate-200 outline-none hover:border-indigo-400/40 focus:border-indigo-400 cursor-pointer"
-          >
-            {(Object.keys(ROLES) as RoleKey[]).map((r) => (
-              <option key={r} value={r}>
-                {ROLES[r].label}
-              </option>
-            ))}
-          </select>
-          <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 text-xs">
-            ▼
-          </div>
-        </div>
-      </div>
     </aside>
   );
 }

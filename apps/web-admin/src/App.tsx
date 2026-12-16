@@ -11,12 +11,20 @@ import { AuditLogsPage, type AuditEntry } from "./pages/AuditLogsPage";
 import { LiveActivityPage, type LiveEvent, type LiveMetrics } from "./pages/LiveActivityPage";
 import { AdminLoginPage } from "./pages/LoginPage";
 import { UserDrawer } from "./components/users/UserDrawer";
-import { ROLES, type RoleKey, type Perm, type User, type Flag } from "./data";
+import { ROLES, ADMINS, type RoleKey, type Perm, type User, type Flag } from "./data";
 
 const API_BASE = (
   (import.meta as any).env?.VITE_API_URL || "https://aura-mobile-pi.vercel.app/api"
 ).replace(/\/$/, "");
 const SESSION_KEY = "aura_admin_session";
+
+const DUMMY_ADMIN_EMAILS = new Set([
+  "priya@aura.ai",
+  "dana@aura.ai",
+  "marcus@aura.ai",
+  "jun@aura.ai",
+  "elise@aura.ai",
+]);
 
 interface AdminSession {
   name: string;
@@ -66,11 +74,11 @@ export default function App() {
   });
 
   const [currentView, setCurrentView] = useState<ViewKey>("overview");
-  const [role, setRole] = useState<RoleKey>(() => adminSession?.role || "super");
+  const role: RoleKey = adminSession?.role || "super";
 
   const [users, setUsers] = useState<User[]>([]);
   const [flags, setFlags] = useState<Flag[]>([]);
-  const [admins, setAdmins] = useState<AdminMember[]>([]);
+  const [admins, setAdmins] = useState<AdminMember[]>(ADMINS);
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
   const [liveEvents, setLiveEvents] = useState<LiveEvent[]>([]);
   const [stats, setStats] = useState<DashboardStats | undefined>(undefined);
@@ -82,7 +90,6 @@ export default function App() {
 
   const handleLoginSuccess = (session: AdminSession) => {
     setAdminSession(session);
-    setRole(session.role);
     try {
       sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
     } catch {
@@ -124,10 +131,10 @@ export default function App() {
       const safetyData =
         safetyRes && safetyRes.ok ? await safetyRes.json().catch(() => null) : null;
 
-      // 1. Normalize safety queue flags from /activity/safety
-      const rawFlags: any[] = Array.isArray(safetyData?.flags)
-        ? safetyData.flags
-        : bootstrapData?.flags || [];
+      // 1. Normalize safety queue flags from /activity/safety (excluding legacy dummy IDs)
+      const rawFlags: any[] = (
+        Array.isArray(safetyData?.flags) ? safetyData.flags : bootstrapData?.flags || []
+      ).filter((f: any) => !String(f._id || f.id || "").startsWith("flg_0"));
 
       const normalizedFlags: Flag[] = rawFlags.map((f: any) => {
         const rawSev = String(f.severity || "").toLowerCase();
@@ -183,14 +190,12 @@ export default function App() {
         };
       });
 
-      if (normalizedEvents.length > 0) {
-        setLiveEvents(normalizedEvents as unknown as LiveEvent[]);
-      }
+      setLiveEvents(normalizedEvents as unknown as LiveEvent[]);
 
-      // 3. Normalize users with real phone names
-      const rawUsers: any[] = Array.isArray(usersData?.users)
-        ? usersData.users
-        : bootstrapData?.users || [];
+      // 3. Normalize real users (excluding legacy dummy IDs)
+      const rawUsers: any[] = (
+        Array.isArray(usersData?.users) ? usersData.users : bootstrapData?.users || []
+      ).filter((u: any) => !String(u.id || u._id || "").startsWith("usr_820"));
 
       const normalizedUsers: User[] = rawUsers.map((u: any) => {
         const uid = String(u.id || u._id || "");
@@ -248,12 +253,26 @@ export default function App() {
         };
       });
 
-      if (normalizedUsers.length > 0) {
-        setUsers(normalizedUsers);
+      setUsers(normalizedUsers);
+
+      if (Array.isArray(bootstrapData?.admins)) {
+        const filteredAdmins: AdminMember[] = bootstrapData.admins
+          .filter((a: any) => !DUMMY_ADMIN_EMAILS.has(String(a.email || "").toLowerCase()))
+          .map((a: any) => ({
+            ...a,
+            twoFactor: typeof a.twoFactor === "boolean" ? a.twoFactor : Boolean(a.mfa ?? true),
+            lastSignIn: a.lastSignIn || a.last || "Just now",
+          }));
+        setAdmins(filteredAdmins.length > 0 ? filteredAdmins : ADMINS);
       }
 
-      if (bootstrapData?.admins) setAdmins(bootstrapData.admins);
-      if (bootstrapData?.logs) setAuditLogs(bootstrapData.logs);
+      if (Array.isArray(bootstrapData?.logs)) {
+        setAuditLogs(
+          bootstrapData.logs.filter(
+            (l: any) => !["a1", "a2", "a3", "a4"].includes(String(l.id || ""))
+          )
+        );
+      }
       if (bootstrapData?.billing) setBilling(bootstrapData.billing);
       if (bootstrapData?.stats) setStats(bootstrapData.stats);
 
@@ -396,7 +415,7 @@ export default function App() {
       currentView={currentView}
       onNavigate={setCurrentView}
       activeRole={role}
-      onRoleChange={setRole}
+      onRoleChange={() => {}}
       openFlagsCount={openFlagsCount}
       can={can}
       users={users}
