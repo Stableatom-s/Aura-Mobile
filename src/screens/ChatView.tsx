@@ -9,11 +9,11 @@ import {
   KeyboardAvoidingView,
   Keyboard,
   Platform,
-  Alert,
   type KeyboardEvent,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -21,6 +21,7 @@ import { apiService } from '@/services/apiService';
 import { DEFAULT_PROFILE } from '@/services/storage';
 
 const CHAT_HISTORY_KEY = '@aura_chat_messages';
+const ONLINE_GREEN = '#2ED598';
 
 interface Message {
   id: string;
@@ -165,26 +166,6 @@ export function ChatView({
     onCreditsChange?.(nextCredits);
   };
 
-  const handleClearChat = () => {
-    if (isStreaming) return;
-    Alert.alert(
-      t('New Conversation') || 'New Conversation',
-      t('Clear current chat history and start fresh?') ||
-        'Clear current chat history and start fresh?',
-      [
-        { text: t('Cancel') || 'Cancel', style: 'cancel' },
-        {
-          text: t('Clear') || 'Clear',
-          style: 'destructive',
-          onPress: () => {
-            const fresh = [buildWelcomeMessage(userMood)];
-            persistMessages(fresh);
-          },
-        },
-      ]
-    );
-  };
-
   const handleSend = async () => {
     const trimmed = inputText.trim();
     if (!trimmed || isStreaming) return;
@@ -271,62 +252,79 @@ export function ChatView({
     }
   };
 
+  const isLowCredits = localCredits <= 3;
+
   return (
     <View style={[styles.safeArea, { backgroundColor: colors.background }]}>
-      <View style={[styles.header, { borderBottomColor: colors.border }]}>
+      <View
+        style={[
+          styles.header,
+          { backgroundColor: colors.background, borderBottomColor: colors.border },
+        ]}
+      >
         <View style={styles.headerLeft}>
-          <Text style={[styles.headerTitle, { color: colors.textPrimary, fontSize: fonts.subheading }]}>
-            {t('Aura Companion') || 'Aura Companion'}
-          </Text>
-          {userMood && (
-            <View style={[styles.moodPill, { backgroundColor: `${accentColor}20` }]}>
-              <Text style={[styles.moodText, { color: accentColor, fontSize: Math.max(10, fonts.caption - 1) }]}>
-                {userMood}
+          <View style={styles.avatarContainer}>
+            <LinearGradient
+              colors={['#6C7CFF', '#9D6BFF', '#CA6CE6']}
+              start={{ x: 0.1, y: 0 }}
+              end={{ x: 0.9, y: 1 }}
+              style={styles.avatarGradient}
+            >
+              <Ionicons name="sparkles-outline" size={21} color="#FFFFFF" />
+            </LinearGradient>
+            <View style={[styles.avatarOnlineDot, { borderColor: colors.background }]} />
+          </View>
+
+          <View style={styles.headerTextBlock}>
+            <Text
+              style={[
+                styles.headerTitle,
+                { color: colors.textPrimary, fontSize: Math.max(17, fonts.subheading) },
+              ]}
+              numberOfLines={1}
+            >
+              Aura
+            </Text>
+            <View style={styles.statusRow}>
+              <View style={styles.statusDot} />
+              <Text
+                style={[styles.statusText, { fontSize: fonts.caption }]}
+                numberOfLines={1}
+              >
+                {t('Always here for you') || 'Always here for you'}
               </Text>
             </View>
-          )}
+          </View>
         </View>
 
-        <View style={styles.headerRight}>
-          {messages.length > 1 && (
-            <TouchableOpacity
-              onPress={handleClearChat}
-              activeOpacity={0.75}
-              style={[styles.resetBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
-            >
-              <Ionicons name="refresh-outline" size={15} color={colors.textSecondary} />
-            </TouchableOpacity>
-          )}
-
-          <TouchableOpacity
-            activeOpacity={0.75}
-            onPress={onOpenTopUp}
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={onOpenTopUp}
+          style={[
+            styles.creditBadge,
+            {
+              backgroundColor: isLowCredits ? 'rgba(239, 68, 68, 0.14)' : colors.surface,
+              borderColor: isLowCredits ? 'rgba(239, 68, 68, 0.4)' : colors.border,
+            },
+          ]}
+        >
+          <Ionicons
+            name="flash"
+            size={14}
+            color={isLowCredits ? '#EF4444' : accentColor}
+          />
+          <Text
             style={[
-              styles.creditBadge,
+              styles.creditText,
               {
-                backgroundColor: localCredits <= 3 ? 'rgba(239, 68, 68, 0.14)' : `${accentColor}20`,
-                borderColor: localCredits <= 3 ? 'rgba(239, 68, 68, 0.4)' : `${accentColor}44`,
+                color: isLowCredits ? '#EF4444' : colors.textPrimary,
+                fontSize: fonts.caption,
               },
             ]}
           >
-            <Ionicons
-              name="flash"
-              size={13}
-              color={localCredits <= 3 ? '#EF4444' : accentColor}
-            />
-            <Text
-              style={[
-                styles.creditText,
-                {
-                  color: localCredits <= 3 ? '#EF4444' : accentColor,
-                  fontSize: fonts.caption,
-                },
-              ]}
-            >
-              {localCredits} {t('credits') || 'credits'}
-            </Text>
-          </TouchableOpacity>
-        </View>
+            {localCredits} {t('credits') || 'credits'}
+          </Text>
+        </TouchableOpacity>
       </View>
 
       <KeyboardAvoidingView
@@ -387,11 +385,22 @@ export function ChatView({
               ]}
             >
               <View style={{ flex: 1 }}>
-                <Text style={[styles.topUpTitle, { color: colors.textPrimary, fontSize: fonts.caption + 1 }]}>
+                <Text
+                  style={[
+                    styles.topUpTitle,
+                    { color: colors.textPrimary, fontSize: fonts.caption + 1 },
+                  ]}
+                >
                   {t('Out of AI chat credits') || 'Out of AI chat credits'}
                 </Text>
-                <Text style={[styles.topUpSub, { color: colors.textSecondary, fontSize: Math.max(10, fonts.caption - 1) }]}>
-                  {t('Add credits with UPI or Card via Razorpay') || 'Add credits with UPI or Card via Razorpay'}
+                <Text
+                  style={[
+                    styles.topUpSub,
+                    { color: colors.textSecondary, fontSize: Math.max(10, fonts.caption - 1) },
+                  ]}
+                >
+                  {t('Add credits with UPI or Card via Razorpay') ||
+                    'Add credits with UPI or Card via Razorpay'}
                 </Text>
               </View>
               <TouchableOpacity
@@ -453,32 +462,75 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 18,
-    paddingVertical: 14,
+    paddingVertical: 12,
     borderBottomWidth: 1,
+    gap: 12,
   },
-  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  headerTitle: { fontWeight: '800' },
-  moodPill: { paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10 },
-  moodText: { fontWeight: '700' },
-  resetBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 1,
+  headerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flexShrink: 1,
+  },
+  avatarContainer: {
+    width: 44,
+    height: 44,
+    position: 'relative',
+  },
+  avatarGradient: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  avatarOnlineDot: {
+    position: 'absolute',
+    right: -1,
+    bottom: -1,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: ONLINE_GREEN,
+    borderWidth: 2.5,
+  },
+  headerTextBlock: {
+    flexShrink: 1,
+  },
+  headerTitle: {
+    fontWeight: '800',
+    lineHeight: 22,
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2,
+  },
+  statusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: ONLINE_GREEN,
+  },
+  statusText: {
+    color: ONLINE_GREEN,
+    fontWeight: '500',
   },
   creditBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    justifyContent: 'center',
+    gap: 6,
+    height: 40,
+    paddingHorizontal: 12,
     borderRadius: 14,
     borderWidth: 1,
+    flexShrink: 0,
   },
-  creditText: { fontWeight: '800' },
+  creditText: {
+    fontWeight: '700',
+  },
   listContent: { padding: 18, paddingBottom: 24, gap: 12 },
   bubble: { maxWidth: '82%', paddingHorizontal: 16, paddingVertical: 12, borderRadius: 20 },
   userBubble: { alignSelf: 'flex-end', borderBottomRightRadius: 4 },
