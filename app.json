@@ -34,7 +34,8 @@
       "expo-apple-authentication",
       "expo-dev-client",
       "./plugins/withWindowsLongPaths",
-      "expo-speech-recognition"
+      "expo-speech-recognition",
+      "expo-audio"
     ]
   }
 }
