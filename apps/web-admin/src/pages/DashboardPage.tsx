@@ -63,9 +63,11 @@ export function DashboardPage({
     .slice(0, 7);
 
   const totalUsers = stats?.totalUsers ?? users.length;
-  const dailyActive = stats?.dailyActive ?? users.filter((u) => (u.lastMin ?? Infinity) <= 1440).length;
+  const dailyActive =
+    stats?.dailyActive ?? users.filter((u) => (u.lastMin ?? Infinity) <= 1440).length;
   const newSignups = stats?.newSignups ?? 0;
-  const activeNow = stats?.activeNow ?? users.filter((u) => (u.lastMin ?? Infinity) <= 15).length;
+  const activeNow =
+    stats?.activeNow ?? users.filter((u) => (u.lastMin ?? Infinity) <= 15).length;
   const mrr = stats?.mrr ?? 0;
 
   // Dynamic OAuth provider breakdown from actual user records
@@ -76,6 +78,7 @@ export function DashboardPage({
   const applePct = providerTotal > 0 ? 100 - googlePct : 0;
 
   const chartData = (stats?.dailySeries ?? []).slice(-range);
+  const hasChartData = chartData.some((d) => d.dau > 0 || (d.signups ?? 0) > 0);
   const features = stats?.featureUsage ?? [];
 
   return (
@@ -83,7 +86,9 @@ export function DashboardPage({
       {/* 6 Top KPI Metric Cards */}
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-6">
         <div className="rounded-2xl border border-white/[0.08] bg-[#0E1326] p-5 shadow-lg shadow-black/30">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Total Users</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Total Users
+          </p>
           <p className="mt-3 text-2xl font-bold tracking-tight text-white font-['Outfit']">
             {totalUsers.toLocaleString()}
           </p>
@@ -93,7 +98,9 @@ export function DashboardPage({
         </div>
 
         <div className="rounded-2xl border border-white/[0.08] bg-[#0E1326] p-5 shadow-lg shadow-black/30">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Daily Active</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Daily Active
+          </p>
           <p className="mt-3 text-2xl font-bold tracking-tight text-white font-['Outfit']">
             {dailyActive.toLocaleString()}
           </p>
@@ -103,7 +110,9 @@ export function DashboardPage({
         </div>
 
         <div className="rounded-2xl border border-white/[0.08] bg-[#0E1326] p-5 shadow-lg shadow-black/30">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">New Sign-ups</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            New Sign-ups
+          </p>
           <p className="mt-3 text-2xl font-bold tracking-tight text-white font-['Outfit']">
             {newSignups.toLocaleString()}
           </p>
@@ -114,7 +123,9 @@ export function DashboardPage({
         </div>
 
         <div className="rounded-2xl border border-white/[0.08] bg-[#0E1326] p-5 shadow-lg shadow-black/30">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Active Now</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Active Now
+          </p>
           <p className="mt-3 text-2xl font-bold tracking-tight text-white font-['Outfit']">
             {activeNow.toLocaleString()}
           </p>
@@ -124,7 +135,9 @@ export function DashboardPage({
         </div>
 
         <div className="rounded-2xl border border-white/[0.08] bg-[#0E1326] p-5 shadow-lg shadow-black/30">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Open Safety Flags</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            Open Safety Flags
+          </p>
           <p className="mt-3 text-2xl font-bold tracking-tight text-white font-['Outfit']">
             {openFlagsCount}
           </p>
@@ -134,7 +147,9 @@ export function DashboardPage({
         </div>
 
         <div className="rounded-2xl border border-white/[0.08] bg-[#0E1326] p-5 shadow-lg shadow-black/30">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">MRR</p>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            MRR
+          </p>
           <p className="mt-3 text-2xl font-bold tracking-tight text-white font-['Outfit']">
             ${mrr >= 1000 ? `${(mrr / 1000).toFixed(1)}k` : mrr.toLocaleString()}
           </p>
@@ -147,33 +162,51 @@ export function DashboardPage({
       {/* Middle Row: Area Chart + Feature Usage Distribution */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.8fr_1fr]">
         <div className="rounded-2xl border border-white/[0.08] bg-[#0E1326] p-6 shadow-xl">
-          <div className="flex items-center justify-between pb-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4">
             <h3 className="text-sm font-semibold tracking-wide text-white">
               Daily active users & sign-ups
             </h3>
-            <div className="flex rounded-xl bg-[#090D1C] p-1 border border-white/[0.06]">
-              <button
-                type="button"
-                onClick={() => setRange(7)}
-                className={`rounded-lg px-3 py-1 text-xs font-medium transition cursor-pointer ${
-                  range === 7 ? "bg-[#545CEB] text-white shadow" : "text-slate-400 hover:text-white"
-                }`}
-              >
-                7d
-              </button>
-              <button
-                type="button"
-                onClick={() => setRange(30)}
-                className={`rounded-lg px-3 py-1 text-xs font-medium transition cursor-pointer ${
-                  range === 30 ? "bg-[#545CEB] text-white shadow" : "text-slate-400 hover:text-white"
-                }`}
-              >
-                30d
-              </button>
+
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="flex items-center gap-3 text-[11px] font-medium text-slate-400">
+                <span className="flex items-center gap-1.5">
+                  <span className="size-2 rounded-full bg-[#34D399]" />
+                  DAU
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="size-2 rounded-full bg-[#818CF8]" />
+                  Sign-ups
+                </span>
+              </div>
+
+              <div className="flex rounded-xl bg-[#090D1C] p-1 border border-white/[0.06]">
+                <button
+                  type="button"
+                  onClick={() => setRange(7)}
+                  className={`rounded-lg px-3 py-1 text-xs font-medium transition cursor-pointer ${
+                    range === 7
+                      ? "bg-[#545CEB] text-white shadow"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  7d
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRange(30)}
+                  className={`rounded-lg px-3 py-1 text-xs font-medium transition cursor-pointer ${
+                    range === 30
+                      ? "bg-[#545CEB] text-white shadow"
+                      : "text-slate-400 hover:text-white"
+                  }`}
+                >
+                  30d
+                </button>
+              </div>
             </div>
           </div>
 
-          {chartData.length === 0 ? (
+          {!hasChartData ? (
             <div className="flex h-[280px] items-center justify-center text-xs text-slate-500">
               No daily activity time-series recorded yet.
             </div>
@@ -187,8 +220,12 @@ export function DashboardPage({
                 >
                   <defs>
                     <linearGradient id="dauGradient" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#46E3B7" stopOpacity={0.25} />
+                      <stop offset="5%" stopColor="#46E3B7" stopOpacity={0.28} />
                       <stop offset="95%" stopColor="#46E3B7" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="signupsGradient" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#818CF8" stopOpacity={0.28} />
+                      <stop offset="95%" stopColor="#818CF8" stopOpacity={0} />
                     </linearGradient>
                   </defs>
                   <XAxis
@@ -197,9 +234,16 @@ export function DashboardPage({
                     fontSize={11}
                     tickLine={false}
                     axisLine={false}
+                    minTickGap={16}
                     dy={8}
                   />
-                  <YAxis stroke="#475569" fontSize={11} tickLine={false} axisLine={false} />
+                  <YAxis
+                    stroke="#475569"
+                    fontSize={11}
+                    tickLine={false}
+                    axisLine={false}
+                    allowDecimals={false}
+                  />
                   <Tooltip
                     contentStyle={{
                       backgroundColor: "#0B1021",
@@ -208,13 +252,25 @@ export function DashboardPage({
                       color: "#fff",
                       fontSize: "12px",
                     }}
+                    itemStyle={{ paddingTop: 2, paddingBottom: 2 }}
                   />
                   <Area
                     type="monotone"
                     dataKey="dau"
+                    name="Daily active"
                     stroke="#34D399"
                     strokeWidth={2.5}
                     fill="url(#dauGradient)"
+                    isAnimationActive={true}
+                    animationDuration={350}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="signups"
+                    name="Sign-ups"
+                    stroke="#818CF8"
+                    strokeWidth={2}
+                    fill="url(#signupsGradient)"
                     isAnimationActive={true}
                     animationDuration={350}
                   />
@@ -256,15 +312,21 @@ export function DashboardPage({
 
           <div className="mt-6 grid grid-cols-3 border-t border-white/[0.06] pt-4 text-center">
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Google</p>
+              <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                Google
+              </p>
               <p className="mt-1 text-base font-bold text-white font-['Outfit']">{googlePct}%</p>
             </div>
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Apple</p>
+              <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                Apple
+              </p>
               <p className="mt-1 text-base font-bold text-white font-['Outfit']">{applePct}%</p>
             </div>
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">Avg Session</p>
+              <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                Avg Session
+              </p>
               <p className="mt-1 text-base font-bold text-white font-['Outfit']">
                 {stats?.avgSessionMinutes ? `${stats.avgSessionMinutes}m` : "—"}
               </p>
@@ -281,9 +343,25 @@ export function DashboardPage({
           </h3>
           <div className="h-[250px] w-full pt-4">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={moodDistribution} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
-                <XAxis dataKey="label" stroke="#64748B" fontSize={11} tickLine={false} axisLine={false} dy={6} />
-                <YAxis stroke="#64748B" fontSize={11} tickLine={false} axisLine={false} allowDecimals={false} />
+              <BarChart
+                data={moodDistribution}
+                margin={{ top: 10, right: 10, left: -25, bottom: 0 }}
+              >
+                <XAxis
+                  dataKey="label"
+                  stroke="#64748B"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  dy={6}
+                />
+                <YAxis
+                  stroke="#64748B"
+                  fontSize={11}
+                  tickLine={false}
+                  axisLine={false}
+                  allowDecimals={false}
+                />
                 <Tooltip
                   cursor={{ fill: "rgba(255,255,255,0.03)" }}
                   contentStyle={{
@@ -307,7 +385,9 @@ export function DashboardPage({
         {/* Most Recent Logins Feed */}
         <div className="rounded-2xl border border-white/[0.08] bg-[#0E1326] p-6 shadow-xl">
           <div className="flex items-center justify-between pb-3">
-            <h3 className="text-sm font-semibold tracking-wide text-white">Most recent logins</h3>
+            <h3 className="text-sm font-semibold tracking-wide text-white">
+              Most recent logins
+            </h3>
             <button
               onClick={onNavigateToUsers}
               className="flex items-center gap-1 text-xs font-medium text-[#7C87F7] hover:text-[#9AA3FF] transition cursor-pointer"
