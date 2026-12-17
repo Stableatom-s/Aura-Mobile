@@ -63,6 +63,98 @@ function formatSourceLabel(raw?: string): string {
   return raw || "Chat";
 }
 
+function localDateKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function buildDailySeries(
+  users: Array<{
+    id: string;
+    joinedDays?: number;
+    lastMin?: number;
+    createdAt?: string;
+    lastActiveAt?: string;
+  }>,
+  events: Array<{
+    userId?: string;
+    createdAt?: string;
+    timestamp?: string;
+  }>,
+  days = 30
+): Array<{ day: string; dau: number; signups: number }> {
+  const buckets = new Map<string, { day: string; dauSet: Set<string>; signups: number }>();
+  const orderedKeys: string[] = [];
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(today);
+    d.setDate(today.getDate() - i);
+    const key = localDateKey(d);
+    orderedKeys.push(key);
+    buckets.set(key, {
+      day: `${d.getMonth() + 1}/${d.getDate()}`,
+      dauSet: new Set<string>(),
+      signups: 0,
+    });
+  }
+
+  for (const u of users) {
+    let signupDate: Date | null = null;
+    if (u.createdAt) {
+      const parsed = new Date(u.createdAt);
+      if (!Number.isNaN(parsed.getTime())) signupDate = parsed;
+    } else if (typeof u.joinedDays === "number" && Number.isFinite(u.joinedDays)) {
+      const d = new Date();
+      d.setDate(d.getDate() - Math.max(0, u.joinedDays));
+      signupDate = d;
+    }
+
+    if (signupDate) {
+      const bucket = buckets.get(localDateKey(signupDate));
+      if (bucket) {
+        bucket.signups += 1;
+        if (u.id) bucket.dauSet.add(u.id);
+      }
+    }
+
+    let activeDate: Date | null = null;
+    if (u.lastActiveAt) {
+      const parsed = new Date(u.lastActiveAt);
+      if (!Number.isNaN(parsed.getTime())) activeDate = parsed;
+    } else if (typeof u.lastMin === "number" && Number.isFinite(u.lastMin)) {
+      activeDate = new Date(Date.now() - Math.max(0, u.lastMin) * 60000);
+    }
+
+    if (activeDate && u.id) {
+      const bucket = buckets.get(localDateKey(activeDate));
+      if (bucket) bucket.dauSet.add(u.id);
+    }
+  }
+
+  for (const ev of events) {
+    const rawTime = ev.createdAt || ev.timestamp;
+    if (!ev.userId || !rawTime) continue;
+    const parsed = new Date(rawTime);
+    if (Number.isNaN(parsed.getTime())) continue;
+    const bucket = buckets.get(localDateKey(parsed));
+    if (bucket) bucket.dauSet.add(ev.userId);
+  }
+
+  return orderedKeys.map((key) => {
+    const b = buckets.get(key)!;
+    return {
+      day: b.day,
+      dau: b.dauSet.size,
+      signups: b.signups,
+    };
+  });
+}
+
 export default function App() {
   const [adminSession, setAdminSession] = useState<AdminSession | null>(() => {
     try {
@@ -274,15 +366,34 @@ export default function App() {
         );
       }
       if (bootstrapData?.billing) setBilling(bootstrapData.billing);
-      if (bootstrapData?.stats) setStats(bootstrapData.stats);
+
+      const serverSeries = bootstrapData?.stats?.dailySeries;
+      const hasServerActivity =
+        Array.isArray(serverSeries) &&
+        serverSeries.some((d: any) => (d?.dau ?? 0) > 0 || (d?.signups ?? 0) > 0);
+      const dailySeries = hasServerActivity
+        ? serverSeries
+        : buildDailySeries(normalizedUsers, normalizedEvents, 30);
+
+      setStats((prev) => ({
+        ...(prev || {}),
+        ...(bootstrapData?.stats || {}),
+        dailySeries,
+      }));
 
       const onlineCount = normalizedUsers.filter((u) => u.lastMin < 15).length;
-      setLiveMetrics((prev) => ({
-        ...(bootstrapData?.liveMetrics || prev || {}),
-        activeNow: Math.max(onlineCount, (bootstrapData?.liveMetrics as any)?.activeNow || 0),
-        eventsToday: normalizedEvents.length,
-        totalUsers: normalizedUsers.length,
-      } as LiveMetrics));
+      setLiveMetrics(
+        (prev) =>
+          ({
+            ...(bootstrapData?.liveMetrics || prev || {}),
+            activeNow: Math.max(
+              onlineCount,
+              (bootstrapData?.liveMetrics as any)?.activeNow || 0
+            ),
+            eventsToday: normalizedEvents.length,
+            totalUsers: normalizedUsers.length,
+          }) as LiveMetrics
+      );
     } catch (err) {
       console.error("Failed to fetch admin console data:", err);
     } finally {
