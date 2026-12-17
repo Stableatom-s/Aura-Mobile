@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback, type ComponentRef } from 'react';
 import {
   StyleSheet,
   Text,
@@ -10,9 +10,10 @@ import {
   Keyboard,
   Platform,
   Alert,
+  type KeyboardEvent,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme } from '@/context/ThemeContext';
 import { useLanguage } from '@/context/LanguageContext';
@@ -50,15 +51,36 @@ export function ChatView({
   onCreditsChange,
   onOpenTopUp,
 }: ChatViewProps) {
+  const insets = useSafeAreaInsets();
   const { colors, fonts, accentColor } = useAppTheme();
   const { t } = useLanguage();
+
   const [messages, setMessages] = useState<Message[]>([buildWelcomeMessage(userMood)]);
   const [inputText, setInputText] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [androidKeyboardOffset, setAndroidKeyboardOffset] = useState(0);
   const [localCredits, setLocalCredits] = useState<number>(credits);
   const [outOfCredits, setOutOfCredits] = useState<boolean>(credits <= 0);
+
   const flatListRef = useRef<FlatList>(null);
+  const bodyRef = useRef<ComponentRef<typeof View>>(null);
+  const keyboardScreenYRef = useRef<number | null>(null);
+  const scrollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  const syncAndroidKeyboardOffset = useCallback(() => {
+    if (Platform.OS !== 'android') return;
+    const screenY = keyboardScreenYRef.current;
+    if (screenY === null || !bodyRef.current) return;
+
+    bodyRef.current.measureInWindow((_x: number, y: number, _w: number, h: number) => {
+      const latestScreenY = keyboardScreenYRef.current;
+      if (latestScreenY === null) return;
+      const overlap = Math.max(0, Math.round(y + h - latestScreenY));
+      setAndroidKeyboardOffset(overlap);
+    });
+  }, []);
 
   useEffect(() => {
     AsyncStorage.getItem(CHAT_HISTORY_KEY)
@@ -87,13 +109,50 @@ export function ChatView({
   }, [credits]);
 
   useEffect(() => {
-    const showSub = Keyboard.addListener('keyboardDidShow', () => setKeyboardVisible(true));
-    const hideSub = Keyboard.addListener('keyboardDidHide', () => setKeyboardVisible(false));
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+
+    const showSub = Keyboard.addListener(showEvent, (e: KeyboardEvent) => {
+      setKeyboardVisible(true);
+
+      if (Platform.OS === 'android') {
+        const screenY = e?.endCoordinates?.screenY;
+        if (typeof screenY === 'number' && screenY > 0) {
+          keyboardScreenYRef.current = screenY;
+          syncAndroidKeyboardOffset();
+          if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+          rafRef.current = requestAnimationFrame(() => {
+            syncAndroidKeyboardOffset();
+          });
+        } else if (typeof e?.endCoordinates?.height === 'number' && e.endCoordinates.height > 0) {
+          keyboardScreenYRef.current = null;
+          setAndroidKeyboardOffset(Math.round(e.endCoordinates.height));
+        }
+      }
+
+      if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
+      scrollTimeoutRef.current = setTimeout(() => {
+        flatListRef.current?.scrollToEnd({ animated: true });
+      }, 100);
+    });
+
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardVisible(false);
+      keyboardScreenYRef.current = null;
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      setAndroidKeyboardOffset(0);
+    });
+
     return () => {
       showSub.remove();
       hideSub.remove();
+      if (scrollTimeoutRef.current) clearTimeout(scrollTimeoutRef.current);
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     };
-  }, []);
+  }, [syncAndroidKeyboardOffset]);
 
   const persistMessages = (next: Message[]) => {
     setMessages(next);
@@ -213,10 +272,7 @@ export function ChatView({
   };
 
   return (
-    <SafeAreaView
-      edges={['top']}
-      style={[styles.safeArea, { backgroundColor: colors.background }]}
-    >
+    <View style={[styles.safeArea, { backgroundColor: colors.background }]}>
       <View style={[styles.header, { borderBottomColor: colors.border }]}>
         <View style={styles.headerLeft}>
           <Text style={[styles.headerTitle, { color: colors.textPrimary, fontSize: fonts.subheading }]}>
@@ -275,104 +331,117 @@ export function ChatView({
 
       <KeyboardAvoidingView
         style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+        enabled={Platform.OS === 'ios'}
+        behavior="padding"
+        keyboardVerticalOffset={insets.top}
       >
-        <FlatList
-          ref={flatListRef}
-          data={messages}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={styles.listContent}
-          onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
-          renderItem={({ item }) => {
-            const isUser = item.sender === 'user';
-            return (
-              <View
-                style={[
-                  styles.bubble,
-                  isUser
-                    ? [styles.userBubble, { backgroundColor: accentColor }]
-                    : [
-                        styles.aiBubble,
-                        { backgroundColor: colors.surface, borderColor: colors.border },
-                      ],
-                ]}
-              >
-                <Text
+        <View
+          ref={bodyRef}
+          style={[
+            styles.flex,
+            Platform.OS === 'android' && androidKeyboardOffset > 0
+              ? { paddingBottom: androidKeyboardOffset }
+              : null,
+          ]}
+          onLayout={syncAndroidKeyboardOffset}
+        >
+          <FlatList
+            ref={flatListRef}
+            data={messages}
+            keyExtractor={(item) => item.id}
+            contentContainerStyle={styles.listContent}
+            keyboardShouldPersistTaps="handled"
+            onContentSizeChange={() => flatListRef.current?.scrollToEnd({ animated: true })}
+            renderItem={({ item }) => {
+              const isUser = item.sender === 'user';
+              return (
+                <View
                   style={[
-                    styles.messageText,
-                    { fontSize: fonts.body, color: isUser ? '#FFFFFF' : colors.textPrimary },
+                    styles.bubble,
+                    isUser
+                      ? [styles.userBubble, { backgroundColor: accentColor }]
+                      : [
+                          styles.aiBubble,
+                          { backgroundColor: colors.surface, borderColor: colors.border },
+                        ],
                   ]}
                 >
-                  {item.text || (isStreaming ? '...' : '')}
+                  <Text
+                    style={[
+                      styles.messageText,
+                      { fontSize: fonts.body, color: isUser ? '#FFFFFF' : colors.textPrimary },
+                    ]}
+                  >
+                    {item.text || (isStreaming ? '...' : '')}
+                  </Text>
+                </View>
+              );
+            }}
+          />
+
+          {outOfCredits && (
+            <View
+              style={[
+                styles.topUpBanner,
+                { backgroundColor: colors.surface, borderColor: `${accentColor}55` },
+              ]}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.topUpTitle, { color: colors.textPrimary, fontSize: fonts.caption + 1 }]}>
+                  {t('Out of AI chat credits') || 'Out of AI chat credits'}
+                </Text>
+                <Text style={[styles.topUpSub, { color: colors.textSecondary, fontSize: Math.max(10, fonts.caption - 1) }]}>
+                  {t('Add credits with UPI or Card via Razorpay') || 'Add credits with UPI or Card via Razorpay'}
                 </Text>
               </View>
-            );
-          }}
-        />
+              <TouchableOpacity
+                onPress={onOpenTopUp}
+                style={[styles.topUpBtn, { backgroundColor: accentColor }]}
+              >
+                <Text style={styles.topUpBtnText}>{t('Top Up') || 'Top Up'}</Text>
+              </TouchableOpacity>
+            </View>
+          )}
 
-        {outOfCredits && (
           <View
             style={[
-              styles.topUpBanner,
-              { backgroundColor: colors.surface, borderColor: `${accentColor}55` },
-            ]}
-          >
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.topUpTitle, { color: colors.textPrimary, fontSize: fonts.caption + 1 }]}>
-                {t('Out of AI chat credits') || 'Out of AI chat credits'}
-              </Text>
-              <Text style={[styles.topUpSub, { color: colors.textSecondary, fontSize: Math.max(10, fonts.caption - 1) }]}>
-                {t('Add credits with UPI or Card via Razorpay') || 'Add credits with UPI or Card via Razorpay'}
-              </Text>
-            </View>
-            <TouchableOpacity
-              onPress={onOpenTopUp}
-              style={[styles.topUpBtn, { backgroundColor: accentColor }]}
-            >
-              <Text style={styles.topUpBtnText}>{t('Top Up') || 'Top Up'}</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-
-        <View
-          style={[
-            styles.inputBar,
-            {
-              backgroundColor: colors.surface,
-              borderTopColor: colors.border,
-              paddingBottom: keyboardVisible ? 10 : 88,
-            },
-          ]}
-        >
-          <TextInput
-            value={inputText}
-            onChangeText={setInputText}
-            placeholder={
-              outOfCredits
-                ? t('Top up credits to continue...') || 'Top up credits to continue...'
-                : t("Share what you're feeling...") || "Share what you're feeling..."
-            }
-            placeholderTextColor={colors.textMuted}
-            style={[styles.input, { color: colors.textPrimary, fontSize: fonts.body }]}
-            multiline
-          />
-          <TouchableOpacity
-            onPress={handleSend}
-            disabled={isStreaming || !inputText.trim()}
-            style={[
-              styles.sendBtn,
+              styles.inputBar,
               {
-                backgroundColor:
-                  isStreaming || !inputText.trim() ? colors.border : accentColor,
+                backgroundColor: colors.surface,
+                borderTopColor: colors.border,
+                paddingBottom: keyboardVisible ? 12 : Math.max(88, insets.bottom + 76),
               },
             ]}
           >
-            <Ionicons name="arrow-up" size={20} color="#FFFFFF" />
-          </TouchableOpacity>
+            <TextInput
+              value={inputText}
+              onChangeText={setInputText}
+              placeholder={
+                outOfCredits
+                  ? t('Top up credits to continue...') || 'Top up credits to continue...'
+                  : t("Share what you're feeling...") || "Share what you're feeling..."
+              }
+              placeholderTextColor={colors.textMuted}
+              style={[styles.input, { color: colors.textPrimary, fontSize: fonts.body }]}
+              multiline
+            />
+            <TouchableOpacity
+              onPress={handleSend}
+              disabled={isStreaming || !inputText.trim()}
+              style={[
+                styles.sendBtn,
+                {
+                  backgroundColor:
+                    isStreaming || !inputText.trim() ? colors.border : accentColor,
+                },
+              ]}
+            >
+              <Ionicons name="arrow-up" size={20} color="#FFFFFF" />
+            </TouchableOpacity>
+          </View>
         </View>
       </KeyboardAvoidingView>
-    </SafeAreaView>
+    </View>
   );
 }
 

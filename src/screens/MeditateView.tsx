@@ -113,12 +113,10 @@ export function MeditateView({ onBack }: MeditateViewProps) {
     selectedSessionRef.current = selectedSession;
   }, [selectedSession]);
 
-  // Configure playback so ambient audio plays even when the phone is on silent mode
   useEffect(() => {
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
   }, []);
 
-  // Keep player settings synced with mute toggle and pause cleanly on unmount
   useEffect(() => {
     try {
       player.loop = true;
@@ -190,7 +188,6 @@ export function MeditateView({ onBack }: MeditateViewProps) {
     }
   }, [player]);
 
-  // Breathing phase & session countdown interval
   useEffect(() => {
     if (!isPlaying) return;
 
@@ -304,102 +301,126 @@ export function MeditateView({ onBack }: MeditateViewProps) {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       <BackHeader title={t("Meditate") || "Meditate"} onBack={handleBack} />
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingBottom: Math.max(insets.bottom + 36, 96) }}
-      >
-        <View style={styles.circleContainer}>
-          <View style={[styles.breathOuter, { backgroundColor: `${accentColor}1A` }]}>
-            <View style={[styles.breathInner, { backgroundColor: accentColor }]}>
-              <Text style={[styles.statusText, { fontSize: fonts.body }]}>
-                {isPlaying
-                  ? `${t(currentPhase.label) || currentPhase.label}\n${secondsLeft}s`
-                  : isCompleted
-                    ? t("Done") || "Done"
-                    : t("Ready") || "Ready"}
-              </Text>
-            </View>
-          </View>
 
-          <Text style={[styles.subPrompt, { fontSize: fonts.caption, color: colors.textSecondary }]}>
-            {selectedSession
-              ? `${t("Session") || "Session"}: ${t(selectedSession.title) || selectedSession.title}`
-              : t("Start your breathing exercise") || "Start your breathing exercise"}
-          </Text>
-
-          {sessionSecondsLeft !== null && (
-            <Text style={[styles.timerText, { fontSize: fonts.title, color: colors.textPrimary }]}>
-              {formatCountdown(sessionSecondsLeft)}
+      {/* Fixed breathing orb & controls */}
+      <View style={styles.circleContainer}>
+        <View style={[styles.breathOuter, { backgroundColor: `${accentColor}1A` }]}>
+          <View style={[styles.breathInner, { backgroundColor: accentColor }]}>
+            <Text style={[styles.statusText, { fontSize: fonts.body }]}>
+              {isPlaying
+                ? `${t(currentPhase.label) || currentPhase.label}\n${secondsLeft}s`
+                : isCompleted
+                  ? t("Done") || "Done"
+                  : t("Ready") || "Ready"}
             </Text>
-          )}
-
-          <View style={styles.controlsRow}>
-            <TouchableOpacity
-              style={[
-                styles.secondaryBtn,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}
-              onPress={handleToggleMute}
-              activeOpacity={0.75}
-            >
-              {isMuted ? (
-                <VolumeX size={20} color="#F87171" />
-              ) : (
-                <Volume2 size={20} color={colors.textPrimary} />
-              )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.playBtn, { backgroundColor: accentColor }]}
-              onPress={handleTogglePlay}
-              activeOpacity={0.8}
-            >
-              {isPlaying ? (
-                <Pause size={24} color="#fff" />
-              ) : (
-                <Play size={24} color="#fff" fill="#fff" />
-              )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.secondaryBtn,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-                !selectedSession && { opacity: 0.45 },
-              ]}
-              onPress={handleRestart}
-              disabled={!selectedSession}
-              activeOpacity={0.75}
-            >
-              <RotateCcw size={18} color={colors.textPrimary} />
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.phaseRow}>
-            <View style={{ alignItems: "center" }}>
-              <Text style={[styles.phaseNumber, { fontSize: fonts.title, color: accentColor }]}>4s</Text>
-              <Text style={[styles.phaseLabel, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>
-                {t("In") || "In"}
-              </Text>
-            </View>
-            <View style={{ alignItems: "center" }}>
-              <Text style={[styles.phaseNumber, { fontSize: fonts.title, color: accentColor }]}>4s</Text>
-              <Text style={[styles.phaseLabel, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>
-                {t("Hold") || "Hold"}
-              </Text>
-            </View>
-            <View style={{ alignItems: "center" }}>
-              <Text style={[styles.phaseNumber, { fontSize: fonts.title, color: accentColor }]}>6s</Text>
-              <Text style={[styles.phaseLabel, { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted }]}>
-                {t("Out") || "Out"}
-              </Text>
-            </View>
           </View>
         </View>
 
-        <Text style={[styles.sectionHeader, { fontSize: fonts.caption, color: colors.textMuted }]}>
-          {t("GUIDED SESSIONS") || "GUIDED SESSIONS"}
+        <Text style={[styles.subPrompt, { fontSize: fonts.caption, color: colors.textSecondary }]}>
+          {selectedSession
+            ? `${t("Session") || "Session"}: ${t(selectedSession.title) || selectedSession.title}`
+            : t("Start your breathing exercise") || "Start your breathing exercise"}
         </Text>
+
+        {sessionSecondsLeft !== null && (
+          <Text style={[styles.timerText, { fontSize: fonts.title, color: colors.textPrimary }]}>
+            {formatCountdown(sessionSecondsLeft)}
+          </Text>
+        )}
+
+        <View style={styles.controlsRow}>
+          <TouchableOpacity
+            style={[
+              styles.secondaryBtn,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
+            onPress={handleToggleMute}
+            activeOpacity={0.75}
+          >
+            {isMuted ? (
+              <VolumeX size={20} color="#F87171" />
+            ) : (
+              <Volume2 size={20} color={colors.textPrimary} />
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.playBtn, { backgroundColor: accentColor }]}
+            onPress={handleTogglePlay}
+            activeOpacity={0.8}
+          >
+            {isPlaying ? (
+              <Pause size={24} color="#fff" />
+            ) : (
+              <Play size={24} color="#fff" fill="#fff" />
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.secondaryBtn,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+              !selectedSession && { opacity: 0.45 },
+            ]}
+            onPress={handleRestart}
+            disabled={!selectedSession}
+            activeOpacity={0.75}
+          >
+            <RotateCcw size={18} color={colors.textPrimary} />
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.phaseRow}>
+          <View style={styles.phaseItem}>
+            <Text style={[styles.phaseNumber, { fontSize: fonts.title, color: accentColor }]}>4s</Text>
+            <Text
+              style={[
+                styles.phaseLabel,
+                { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted },
+              ]}
+            >
+              {t("In") || "In"}
+            </Text>
+          </View>
+          <View style={styles.phaseItem}>
+            <Text style={[styles.phaseNumber, { fontSize: fonts.title, color: accentColor }]}>4s</Text>
+            <Text
+              style={[
+                styles.phaseLabel,
+                { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted },
+              ]}
+            >
+              {t("Hold") || "Hold"}
+            </Text>
+          </View>
+          <View style={styles.phaseItem}>
+            <Text style={[styles.phaseNumber, { fontSize: fonts.title, color: accentColor }]}>6s</Text>
+            <Text
+              style={[
+                styles.phaseLabel,
+                { fontSize: Math.max(10, fonts.caption - 1), color: colors.textMuted },
+              ]}
+            >
+              {t("Out") || "Out"}
+            </Text>
+          </View>
+        </View>
+      </View>
+
+      {/* Fixed section header */}
+      <Text style={[styles.sectionHeader, { fontSize: fonts.caption, color: colors.textMuted }]}>
+        {t("GUIDED SESSIONS") || "GUIDED SESSIONS"}
+      </Text>
+
+      {/* Scrollable track list only */}
+      <ScrollView
+        style={styles.sessionsScroll}
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[
+          styles.sessionsContent,
+          { paddingBottom: Math.max(insets.bottom + 20, 28) },
+        ]}
+      >
         {MEDITATE_SESSIONS.map((sess) => {
           const isSelected = selectedSession?.title === sess.title;
           const isThisPlaying = isSelected && isPlaying;
@@ -425,7 +446,8 @@ export function MeditateView({ onBack }: MeditateViewProps) {
                   {t(sess.title) || sess.title}
                 </Text>
                 <Text style={[styles.cardSub, { fontSize: fonts.caption, color: colors.textMuted }]}>
-                  {sess.duration} · <Text style={{ color: sess.color }}>{t(sess.category) || sess.category}</Text>
+                  {sess.duration} ·{" "}
+                  <Text style={{ color: sess.color }}>{t(sess.category) || sess.category}</Text>
                   {isSelected
                     ? ` · ${isThisPlaying ? t("Playing") || "Playing" : t("Paused") || "Paused"}`
                     : ""}
@@ -446,25 +468,25 @@ export function MeditateView({ onBack }: MeditateViewProps) {
 
 const styles = StyleSheet.create({
   container: { flex: 1, paddingHorizontal: 20 },
-  circleContainer: { alignItems: "center", marginVertical: 20 },
+  circleContainer: { alignItems: "center", marginTop: 8, marginBottom: 14 },
   breathOuter: {
-    width: 170,
-    height: 170,
-    borderRadius: 85,
+    width: 158,
+    height: 158,
+    borderRadius: 79,
     justifyContent: "center",
     alignItems: "center",
   },
   breathInner: {
-    width: 108,
-    height: 108,
-    borderRadius: 54,
+    width: 102,
+    height: 102,
+    borderRadius: 51,
     justifyContent: "center",
     alignItems: "center",
     paddingHorizontal: 8,
   },
   statusText: { color: "#fff", fontWeight: "700", textAlign: "center", lineHeight: 20 },
-  subPrompt: { marginTop: 16, marginBottom: 6 },
-  timerText: { fontWeight: "800", letterSpacing: 0.8, marginBottom: 14 },
+  subPrompt: { marginTop: 12, marginBottom: 4 },
+  timerText: { fontWeight: "800", letterSpacing: 0.8, marginBottom: 10 },
   controlsRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -481,21 +503,28 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   playBtn: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     justifyContent: "center",
     alignItems: "center",
   },
-  phaseRow: { flexDirection: "row", gap: 36, marginTop: 18 },
+  phaseRow: { flexDirection: "row", gap: 36, marginTop: 14 },
+  phaseItem: { alignItems: "center" },
   phaseNumber: { fontWeight: "800" },
   phaseLabel: {},
   sectionHeader: {
     textTransform: "uppercase",
     letterSpacing: 1.5,
     fontWeight: "700",
-    marginTop: 14,
-    marginBottom: 8,
+    marginTop: 4,
+    marginBottom: 10,
+  },
+  sessionsScroll: {
+    flex: 1,
+  },
+  sessionsContent: {
+    paddingTop: 2,
   },
   cardItem: {
     flexDirection: "row",

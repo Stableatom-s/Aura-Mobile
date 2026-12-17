@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
-import { StyleSheet, View } from "react-native";
+import { BackHandler, Platform, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { ScreenState, JournalRecord, UserProfileData } from "@/types";
 import { StorageService, DEFAULT_PROFILE } from "@/services/storage";
@@ -36,6 +36,26 @@ import { HelpView } from "@/screens/profile/HelpView";
 import { AboutView } from "@/screens/profile/AboutView";
 import { TermsView } from "@/screens/profile/TermsView";
 
+const PARENT_SCREEN: Partial<Record<ScreenState, ScreenState>> = {
+  "name-setup": "auth",
+  "gender-select": "name-setup",
+  chat: "home",
+  voice: "home",
+  journal: "home",
+  insights: "home",
+  profile: "home",
+  meditate: "home",
+  "notification-inbox": "home",
+  appearance: "profile",
+  language: "profile",
+  notifications: "profile",
+  privacy: "profile",
+  "export-memories": "profile",
+  "delete-memories": "profile",
+  help: "profile",
+  about: "profile",
+};
+
 function hasCompletedOnboarding(data?: {
   onboardingCompleted?: boolean;
   fullName?: string;
@@ -56,6 +76,7 @@ function MainNavigator() {
 
   const [phase, setPhase] = useState<ScreenState>("splash");
   const [subscriptionReturnPhase, setSubscriptionReturnPhase] = useState<ScreenState>("profile");
+  const [termsReturnPhase, setTermsReturnPhase] = useState<ScreenState>("profile");
   const [selectedEmotion, setSelectedEmotion] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
   const [profile, setProfile] = useState<UserProfileData>(DEFAULT_PROFILE);
@@ -137,6 +158,34 @@ function MainNavigator() {
   useEffect(() => {
     loadData();
   }, []);
+
+  // Intercept Android hardware back button / edge swipe gesture
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+
+    const onHardwareBackPress = () => {
+      if (phase === "subscription") {
+        setPhase(subscriptionReturnPhase);
+        return true;
+      }
+      if (phase === "terms") {
+        setPhase(termsReturnPhase);
+        return true;
+      }
+
+      const parent = PARENT_SCREEN[phase];
+      if (parent) {
+        setPhase(parent);
+        return true;
+      }
+
+      // Root screens (splash, onboarding, auth, home): allow Android to close the app
+      return false;
+    };
+
+    const sub = BackHandler.addEventListener("hardwareBackPress", onHardwareBackPress);
+    return () => sub.remove();
+  }, [phase, subscriptionReturnPhase, termsReturnPhase]);
 
   const handleCreditsChange = (newCredits: number) => {
     setProfile((prev) => {
@@ -234,7 +283,9 @@ function MainNavigator() {
 
   const handleNavigate = (screen: ScreenState) => {
     if (screen === "subscription") {
-      setSubscriptionReturnPhase("profile");
+      setSubscriptionReturnPhase(phase === "chat" ? "chat" : "profile");
+    } else if (screen === "terms") {
+      setTermsReturnPhase(phase === "about" ? "about" : "profile");
     }
     setPhase(screen);
   };
@@ -355,7 +406,10 @@ function MainNavigator() {
             <MeditateView onBack={() => setPhase("home")} />
           )}
           {phase === "notification-inbox" && (
-            <NotificationInboxView onBack={() => setPhase("home")} />
+            <NotificationInboxView
+              onBack={() => setPhase("home")}
+              onNavigate={handleNavigate}
+            />
           )}
           {phase === "appearance" && (
             <AppearanceView onBack={() => setPhase("profile")} />
@@ -389,7 +443,9 @@ function MainNavigator() {
           {phase === "about" && (
             <AboutView onBack={() => setPhase("profile")} onNavigate={handleNavigate} />
           )}
-          {phase === "terms" && <TermsView onBack={() => setPhase("profile")} />}
+          {phase === "terms" && (
+            <TermsView onBack={() => setPhase(termsReturnPhase)} />
+          )}
         </ScreenTransition>
       </View>
 
