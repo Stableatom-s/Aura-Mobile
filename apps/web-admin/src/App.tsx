@@ -26,6 +26,10 @@ const DUMMY_ADMIN_EMAILS = new Set([
   "elise@aura.ai",
 ]);
 
+const FEATURE_ORDER = ["Chat", "Journal", "Voice", "Insights", "Meditate"] as const;
+const LIVE_WINDOW_MIN = 15;
+const PREMIUM_PRICE_INR = 299;
+
 interface AdminSession {
   name: string;
   email: string;
@@ -68,6 +72,262 @@ function localDateKey(date: Date): string {
   const m = String(date.getMonth() + 1).padStart(2, "0");
   const d = String(date.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+function parseMoodScore(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    if (raw >= 1 && raw <= 5) return Math.round(raw);
+    return null;
+  }
+  if (typeof raw === "string") {
+    const s = raw.trim().toLowerCase();
+    if (!s) return null;
+    const asNum = Number(s);
+    if (Number.isFinite(asNum) && asNum >= 1 && asNum <= 5) return Math.round(asNum);
+
+    if (
+      /\b(great|amazing|awesome|excited|joy|joyful|wonderful|fantastic|ecstatic|elated|blessed|energized|thrilled)\b/.test(
+        s
+      )
+    ) {
+      return 5;
+    }
+    if (
+      /\b(good|happy|content|relaxed|peaceful|calm|grateful|hopeful|proud|focused|cheerful|motivated|positive)\b/.test(
+        s
+      )
+    ) {
+      return 4;
+    }
+    if (/\b(okay|ok|neutral|fine|normal|alright|average|meh|steady)\b/.test(s)) {
+      return 3;
+    }
+    if (
+      /\b(low|sad|down|anxious|anxiety|worried|tired|lonely|nervous|uneasy|drained|exhausted|blue)\b/.test(
+        s
+      )
+    ) {
+      return 2;
+    }
+    if (
+      /\b(rough|terrible|awful|angry|furious|stressed|stress|overwhelmed|bad|depressed|panic|miserable)\b/.test(
+        s
+      )
+    ) {
+      return 1;
+    }
+  }
+  if (raw && typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    return (
+      parseMoodScore(obj.score) ??
+      parseMoodScore(obj.value) ??
+      parseMoodScore(obj.rating) ??
+      parseMoodScore(obj.mood) ??
+      parseMoodScore(obj.emotion) ??
+      parseMoodScore(obj.label) ??
+      null
+    );
+  }
+  return null;
+}
+
+function extractUserMoodHistory(rawUser: any, userEvents: any[]): number[] {
+  const scores: number[] = [];
+
+  if (Array.isArray(rawUser?.mood)) {
+    for (const entry of rawUser.mood) {
+      const s = parseMoodScore(entry);
+      if (s !== null) scores.push(s);
+    }
+  }
+
+  if (scores.length === 0) {
+    const scalar =
+      parseMoodScore(rawUser?.mood) ??
+      parseMoodScore(rawUser?.latestMood) ??
+      parseMoodScore(rawUser?.lastMood) ??
+      parseMoodScore(rawUser?.currentMood) ??
+      parseMoodScore(rawUser?.selectedEmotion) ??
+      parseMoodScore(rawUser?.emotion);
+    if (scalar !== null) scores.push(scalar);
+  }
+
+  // Pull mood check-ins from /activity/live events (oldest -> newest)
+  const moodEvents = [...userEvents]
+    .filter((ev) => {
+      const t = String(ev.type || "").toLowerCase();
+      return (
+        t.includes("mood") ||
+        t.includes("emotion") ||
+        t.includes("check") ||
+        ev.metadata?.mood !== undefined ||
+        ev.metadata?.emotion !== undefined
+      );
+    })
+    .sort((a, b) => {
+      const ta = new Date(a.createdAt || a.timestamp || 0).getTime();
+      const tb = new Date(b.createdAt || b.timestamp || 0).getTime();
+      return ta - tb;
+    });
+
+  if (scores.length === 0 && moodEvents.length > 0) {
+    for (const ev of moodEvents) {
+      const isExplicitMoodEvent = /mood|emotion|check/.test(String(ev.type || "").toLowerCase());
+      const score =
+        parseMoodScore(ev.metadata?.mood) ??
+        parseMoodScore(ev.metadata?.emotion) ??
+        parseMoodScore(ev.metadata?.score) ??
+        (isExplicitMoodEvent ? parseMoodScore(ev.summary || ev.detail || ev.action) : null);
+      if (score !== null) scores.push(score);
+    }
+  }
+
+  return scores.slice(-14);
+}
+
+function classifyFeature(ev: any): (typeof FEATURE_ORDER)[number] | null {
+  const haystack = `${ev.type || ""} ${ev.action || ""} ${ev.summary || ""}`.toLowerCase();
+  if (haystack.includes("meditat") || haystack.includes("breath")) return "Meditate";
+  if (haystack.includes("voice") || haystack.includes("call") || haystack.includes("speech")) {
+    return "Voice";
+  }
+  if (haystack.includes("journal") || haystack.includes("diary") || haystack.includes("reflect")) {
+    return "Journal";
+  }
+  if (haystack.includes("insight") || haystack.includes("trend") || haystack.includes("report")) {
+    return "Insights";
+  }
+  if (haystack.includes("chat") || haystack.includes("message") || haystack.includes("companion")) {
+    return "Chat";
+  }
+  return null;
+}
+
+function normalizeServerFeatureUsage(raw: unknown): Array<{ name: string; v: number }> | null {
+  if (!raw) return null;
+  const map = new Map<string, number>();
+
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const obj = item as Record<string, unknown>;
+      const name = String(obj.name ?? obj.feature ?? obj.label ?? "").trim();
+      const val = Number(
+        obj.v ?? obj.pct ?? obj.percent ?? obj.percentage ?? obj.value ?? obj.count ?? NaN
+      );
+      if (name && Number.isFinite(val)) {
+        map.set(name.toLowerCase(), Math.max(0, Math.min(100, Math.round(val))));
+      }
+    }
+  } else if (typeof raw === "object") {
+    for (const [k, rawVal] of Object.entries(raw as Record<string, unknown>)) {
+      const val = Number(rawVal);
+      if (Number.isFinite(val)) {
+        map.set(k.toLowerCase(), Math.max(0, Math.min(100, Math.round(val))));
+      }
+    }
+  }
+
+  if (map.size === 0 || !Array.from(map.values()).some((v) => v > 0)) return null;
+
+  return FEATURE_ORDER.map((feature) => ({
+    name: feature,
+    v: map.get(feature.toLowerCase()) ?? 0,
+  }));
+}
+
+function buildFeatureUsage(
+  users: User[],
+  events: any[]
+): Array<{ name: string; v: number }> {
+  const recentUsers = users.filter((u) => (u.lastMin ?? Infinity) <= 1440);
+  const recentEvents = events.filter((ev) => (ev.min ?? Infinity) <= 1440);
+
+  const tally = (targetUsers: User[], targetEvents: any[]) => {
+    const cohortUserIds = new Set<string>(targetUsers.map((u) => u.id).filter(Boolean));
+    const counts = new Map<(typeof FEATURE_ORDER)[number], Set<string>>();
+    for (const name of FEATURE_ORDER) counts.set(name, new Set<string>());
+
+    for (const ev of targetEvents) {
+      const uid = String(ev.userId || ev.userEmail || ev.id || "");
+      if (ev.userId) cohortUserIds.add(String(ev.userId));
+      const feature = classifyFeature(ev);
+      if (feature && uid) counts.get(feature)!.add(uid);
+    }
+
+    for (const u of targetUsers) {
+      if ((u.messages ?? 0) > 0) counts.get("Chat")!.add(u.id);
+      if ((u.journals ?? 0) > 0) counts.get("Journal")!.add(u.id);
+      if ((u.voiceMin ?? 0) > 0) counts.get("Voice")!.add(u.id);
+    }
+
+    const anyHit = Array.from(counts.values()).some((s) => s.size > 0);
+    const denom = Math.max(1, cohortUserIds.size);
+    return {
+      anyHit,
+      rows: FEATURE_ORDER.map((name) => ({
+        name,
+        v: Math.min(100, Math.round((counts.get(name)!.size / denom) * 100)),
+      })),
+    };
+  };
+
+  if (recentUsers.length > 0 || recentEvents.length > 0) {
+    const daily = tally(recentUsers, recentEvents);
+    if (daily.anyHit) return daily.rows;
+  }
+
+  return tally(users, events).rows;
+}
+
+function computeAvgSessionMinutes(events: any[]): number | null {
+  const durations: number[] = [];
+  for (const ev of events) {
+    const raw =
+      ev.metadata?.durationMin ??
+      ev.metadata?.durationMinutes ??
+      ev.metadata?.duration;
+    if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+      durations.push(raw > 180 ? raw / 60 : raw);
+    }
+  }
+  if (durations.length > 0) {
+    const avg = durations.reduce((a, b) => a + b, 0) / durations.length;
+    return Math.max(1, Math.round(avg));
+  }
+
+  const byUser = new Map<string, number[]>();
+  for (const ev of events) {
+    const uid = String(ev.userId || "");
+    const rawTime = ev.createdAt || ev.timestamp;
+    if (!uid || !rawTime) continue;
+    const ms = new Date(rawTime).getTime();
+    if (Number.isNaN(ms)) continue;
+    if (!byUser.has(uid)) byUser.set(uid, []);
+    byUser.get(uid)!.push(ms);
+  }
+
+  const sessionLengthsMin: number[] = [];
+  for (const times of byUser.values()) {
+    times.sort((a, b) => a - b);
+    let start = times[0];
+    let prev = times[0];
+    for (let i = 1; i < times.length; i++) {
+      if (times[i] - prev <= 30 * 60000) {
+        prev = times[i];
+      } else {
+        if (prev > start) sessionLengthsMin.push((prev - start) / 60000);
+        start = times[i];
+        prev = times[i];
+      }
+    }
+    if (prev > start) sessionLengthsMin.push((prev - start) / 60000);
+  }
+
+  if (sessionLengthsMin.length === 0) return null;
+  const avg = sessionLengthsMin.reduce((a, b) => a + b, 0) / sessionLengthsMin.length;
+  return Math.max(1, Math.round(avg));
 }
 
 function buildDailySeries(
@@ -153,6 +413,150 @@ function buildDailySeries(
       signups: b.signups,
     };
   });
+}
+
+function resolveCountryName(rawCode?: string): { code: string; name: string } {
+  const cleaned = String(rawCode || "").trim();
+  if (!cleaned) return { code: "UNKNOWN", name: "Unknown" };
+  const upper = cleaned.toUpperCase();
+  if (upper.length === 2 && /^[A-Z]{2}$/.test(upper)) {
+    try {
+      const display = new Intl.DisplayNames(["en"], { type: "region" }).of(upper);
+      return { code: upper, name: display || upper };
+    } catch {
+      return { code: upper, name: upper };
+    }
+  }
+  return { code: upper, name: cleaned };
+}
+
+function normalizeRegionList(raw: unknown): Array<{ name: string; pct: number }> | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+
+  const parsed = raw
+    .map((item: any) => {
+      const rawCode = item?.code || item?.country || item?.region || item?.name || "";
+      const { name } = resolveCountryName(rawCode);
+      const count = Number(item?.count ?? item?.users ?? item?.value ?? 0);
+      const pct = Number(item?.pct ?? item?.percent ?? item?.percentage ?? 0);
+      if (count <= 0 && pct <= 0) return null;
+      return {
+        name: String(item?.name || name),
+        count: Number.isFinite(count) && count > 0 ? count : 0,
+        pct: Number.isFinite(pct) && pct > 0 ? pct : 0,
+      };
+    })
+    .filter(Boolean) as Array<{ name: string; count: number; pct: number }>;
+
+  if (parsed.length === 0) return null;
+  const totalCount = parsed.reduce((sum, r) => sum + r.count, 0) || 1;
+
+  return parsed
+    .sort((a, b) => (b.count || b.pct) - (a.count || a.pct))
+    .slice(0, 5)
+    .map((r) => ({
+      name: r.name,
+      pct: r.pct > 0 ? Math.round(r.pct) : Math.round((r.count / totalCount) * 100),
+    }));
+}
+
+function buildTopRegions(
+  users: User[],
+  activeUsers: User[]
+): Array<{ name: string; pct: number }> {
+  const source = activeUsers.length > 0 ? activeUsers : users;
+  if (source.length === 0) return [];
+
+  const counts = new Map<string, { name: string; count: number }>();
+  for (const u of source) {
+    const { code, name } = resolveCountryName(u.country);
+    const existing = counts.get(code);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      counts.set(code, { name, count: 1 });
+    }
+  }
+
+  const total = source.length;
+  return Array.from(counts.values())
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 5)
+    .map((r) => ({
+      name: r.name,
+      pct: Math.round((r.count / total) * 100),
+    }));
+}
+
+function computeLiveMetrics(
+  users: User[],
+  events: Array<{
+    id?: string;
+    userId?: string;
+    userEmail?: string;
+    type?: string;
+    action?: string;
+    summary?: string;
+    min?: number;
+  }>,
+  serverLive?: Record<string, any>
+): LiveMetrics {
+  const activeUsers = users.filter(
+    (u) => typeof u.lastMin === "number" && u.lastMin <= LIVE_WINDOW_MIN
+  );
+  const recentEvents = events.filter(
+    (ev) => typeof ev.min === "number" && ev.min <= LIVE_WINDOW_MIN
+  );
+
+  const onlineUsers = new Set<string>(activeUsers.map((u) => u.id).filter(Boolean));
+  const inChatUsers = new Set<string>();
+  const inVoiceUsers = new Set<string>();
+  const journalingUsers = new Set<string>();
+
+  for (const ev of recentEvents) {
+    const uid = String(ev.userId || ev.userEmail || ev.id || "");
+    if (!uid) continue;
+    onlineUsers.add(uid);
+
+    const haystack = `${ev.type || ""} ${ev.action || ""} ${ev.summary || ""}`.toLowerCase();
+    if (haystack.includes("voice") || haystack.includes("call") || haystack.includes("speech")) {
+      inVoiceUsers.add(uid);
+    } else if (
+      haystack.includes("journal") ||
+      haystack.includes("diary") ||
+      haystack.includes("reflect")
+    ) {
+      journalingUsers.add(uid);
+    } else if (
+      haystack.includes("chat") ||
+      haystack.includes("message") ||
+      haystack.includes("companion")
+    ) {
+      inChatUsers.add(uid);
+    }
+  }
+
+  const online = Math.max(
+    onlineUsers.size,
+    Number(serverLive?.online) || 0,
+    Number(serverLive?.activeNow) || 0
+  );
+  const inChat = Math.max(inChatUsers.size, Number(serverLive?.inChat) || 0);
+  const inVoice = Math.max(inVoiceUsers.size, Number(serverLive?.inVoice) || 0);
+  const journaling = Math.max(journalingUsers.size, Number(serverLive?.journaling) || 0);
+
+  const topRegions =
+    normalizeRegionList(serverLive?.topRegions) ??
+    normalizeRegionList(serverLive?.regions) ??
+    buildTopRegions(users, activeUsers);
+
+  return {
+    online,
+    inChat,
+    inVoice,
+    journaling,
+    topRegions,
+  };
 }
 
 export default function App() {
@@ -305,6 +709,7 @@ export default function App() {
             : u.risk || "None";
 
         const userEvents = normalizedEvents.filter((ev) => ev.userId === uid);
+        const moodHistory = extractUserMoodHistory(u, userEvents);
 
         return {
           ...u,
@@ -332,7 +737,7 @@ export default function App() {
               ? u.journals
               : userEvents.filter((e) => e.type === "journal").length,
           streak: typeof u.streak === "number" ? u.streak : 1,
-          mood: Array.isArray(u.mood) ? u.mood : [],
+          mood: moodHistory,
           device: phoneName,
           deviceName: phoneName,
           os: u.os || "Android",
@@ -375,24 +780,37 @@ export default function App() {
         ? serverSeries
         : buildDailySeries(normalizedUsers, normalizedEvents, 30);
 
+      const featureUsage =
+        normalizeServerFeatureUsage(bootstrapData?.stats?.featureUsage) ??
+        buildFeatureUsage(normalizedUsers, normalizedEvents);
+
+      const serverAvgSession = Number(bootstrapData?.stats?.avgSessionMinutes);
+      const avgSessionMinutes =
+        Number.isFinite(serverAvgSession) && serverAvgSession > 0
+          ? Math.round(serverAvgSession)
+          : computeAvgSessionMinutes(normalizedEvents) ?? undefined;
+
+      const premiumCount = normalizedUsers.filter((u) => {
+        const plan = String(u.plan || "").toLowerCase();
+        return plan === "premium" || plan === "pro";
+      }).length;
+      const mrrInr = premiumCount * PREMIUM_PRICE_INR;
+
       setStats((prev) => ({
         ...(prev || {}),
         ...(bootstrapData?.stats || {}),
+        mrr: mrrInr,
         dailySeries,
+        featureUsage,
+        avgSessionMinutes,
       }));
 
-      const onlineCount = normalizedUsers.filter((u) => u.lastMin < 15).length;
       setLiveMetrics(
-        (prev) =>
-          ({
-            ...(bootstrapData?.liveMetrics || prev || {}),
-            activeNow: Math.max(
-              onlineCount,
-              (bootstrapData?.liveMetrics as any)?.activeNow || 0
-            ),
-            eventsToday: normalizedEvents.length,
-            totalUsers: normalizedUsers.length,
-          }) as LiveMetrics
+        computeLiveMetrics(
+          normalizedUsers,
+          normalizedEvents,
+          bootstrapData?.liveMetrics as Record<string, any> | undefined
+        )
       );
     } catch (err) {
       console.error("Failed to fetch admin console data:", err);
@@ -596,6 +1014,8 @@ export default function App() {
         {selectedUser && (
           <UserDrawer
             user={selectedUser}
+            events={liveEvents.filter((ev) => (ev as any).userId === selectedUser.id)}
+            flags={flags.filter((f) => f.userId === selectedUser.id)}
             onClose={() => setSelectedUserId(null)}
             onPatchUser={handlePatchUser}
           />

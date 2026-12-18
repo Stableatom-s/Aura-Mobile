@@ -11,13 +11,7 @@ import {
   Bar,
   Cell,
 } from "recharts";
-import {
-  MOOD_LABELS,
-  MOOD_COLORS,
-  ago,
-  type User,
-  type Flag,
-} from "../data";
+import { ago, type User, type Flag } from "../data";
 
 export interface DashboardStats {
   totalUsers?: number;
@@ -38,6 +32,99 @@ interface DashboardPageProps {
   onOpenUser?: (userId: string) => void;
 }
 
+const FEATURE_ORDER = ["Chat", "Journal", "Voice", "Insights", "Meditate"] as const;
+
+const MOOD_BUCKETS = [
+  { label: "Rough", color: "#F472B6" },
+  { label: "Low", color: "#FBBF24" },
+  { label: "Okay", color: "#67E8F9" },
+  { label: "Good", color: "#8B93FF" },
+  { label: "Great", color: "#34D399" },
+] as const;
+
+function parseMoodScore(raw: unknown): number | null {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    if (raw >= 1 && raw <= 5) return Math.round(raw);
+    return null;
+  }
+  if (typeof raw === "string") {
+    const s = raw.trim().toLowerCase();
+    if (!s) return null;
+    const asNum = Number(s);
+    if (Number.isFinite(asNum) && asNum >= 1 && asNum <= 5) return Math.round(asNum);
+
+    if (
+      /\b(great|amazing|awesome|excited|joy|joyful|wonderful|fantastic|ecstatic|elated|blessed|energized|thrilled)\b/.test(
+        s
+      )
+    ) {
+      return 5;
+    }
+    if (
+      /\b(good|happy|content|relaxed|peaceful|calm|grateful|hopeful|proud|focused|cheerful|motivated|positive)\b/.test(
+        s
+      )
+    ) {
+      return 4;
+    }
+    if (/\b(okay|ok|neutral|fine|normal|alright|average|meh|steady)\b/.test(s)) {
+      return 3;
+    }
+    if (
+      /\b(low|sad|down|anxious|anxiety|worried|tired|lonely|nervous|uneasy|drained|exhausted|blue)\b/.test(
+        s
+      )
+    ) {
+      return 2;
+    }
+    if (
+      /\b(rough|terrible|awful|angry|furious|stressed|stress|overwhelmed|bad|depressed|panic|miserable)\b/.test(
+        s
+      )
+    ) {
+      return 1;
+    }
+  }
+  if (raw && typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    return (
+      parseMoodScore(obj.score) ??
+      parseMoodScore(obj.value) ??
+      parseMoodScore(obj.rating) ??
+      parseMoodScore(obj.mood) ??
+      parseMoodScore(obj.emotion) ??
+      parseMoodScore(obj.label) ??
+      null
+    );
+  }
+  return null;
+}
+
+function extractLatestMoodScore(user: User): number | null {
+  if (Array.isArray(user.mood) && user.mood.length > 0) {
+    for (let i = user.mood.length - 1; i >= 0; i--) {
+      const score = parseMoodScore(user.mood[i]);
+      if (score !== null) return score;
+    }
+  }
+  const extended = user as User & {
+    latestMood?: unknown;
+    lastMood?: unknown;
+    currentMood?: unknown;
+    selectedEmotion?: unknown;
+    emotion?: unknown;
+  };
+  return (
+    parseMoodScore(user.mood) ??
+    parseMoodScore(extended.latestMood) ??
+    parseMoodScore(extended.lastMood) ??
+    parseMoodScore(extended.currentMood) ??
+    parseMoodScore(extended.selectedEmotion) ??
+    parseMoodScore(extended.emotion) ??
+    null
+  );
+}
+
 export function DashboardPage({
   users = [],
   flags = [],
@@ -49,14 +136,17 @@ export function DashboardPage({
 
   const openFlagsCount = flags.filter((f) => f.status !== "Resolved").length;
 
-  const moodDistribution = MOOD_LABELS.map((label: string, idx: number) => ({
-    label,
-    count: users.filter((u) => {
-      if (!Array.isArray(u.mood) || u.mood.length === 0) return false;
-      return Math.round(u.mood[u.mood.length - 1]) - 1 === idx;
-    }).length,
-    color: MOOD_COLORS[idx],
+  const latestMoodScores = users
+    .map((u) => extractLatestMoodScore(u))
+    .filter((score): score is number => score !== null);
+
+  const moodDistribution = MOOD_BUCKETS.map((bucket, idx) => ({
+    label: bucket.label,
+    count: latestMoodScores.filter((score) => score - 1 === idx).length,
+    color: bucket.color,
   }));
+
+  const hasMoodData = moodDistribution.some((b) => b.count > 0);
 
   const recentLogins = [...users]
     .sort((a, b) => (a.lastMin ?? Infinity) - (b.lastMin ?? Infinity))
@@ -71,15 +161,26 @@ export function DashboardPage({
   const mrr = stats?.mrr ?? 0;
 
   // Dynamic OAuth provider breakdown from actual user records
-  const googleCount = users.filter((u) => u.provider?.toLowerCase() === "google").length;
-  const appleCount = users.filter((u) => u.provider?.toLowerCase() === "apple").length;
+  const googleCount = users.filter((u) => String(u.provider || "").toLowerCase() === "google").length;
+  const appleCount = users.filter((u) => String(u.provider || "").toLowerCase() === "apple").length;
   const providerTotal = googleCount + appleCount;
   const googlePct = providerTotal > 0 ? Math.round((googleCount / providerTotal) * 100) : 0;
   const applePct = providerTotal > 0 ? 100 - googlePct : 0;
 
   const chartData = (stats?.dailySeries ?? []).slice(-range);
   const hasChartData = chartData.some((d) => d.dau > 0 || (d.signups ?? 0) > 0);
-  const features = stats?.featureUsage ?? [];
+
+  const incomingFeatures = stats?.featureUsage ?? [];
+  const featureLookup = new Map<string, number>();
+  for (const item of incomingFeatures) {
+    featureLookup.set(String(item.name || "").toLowerCase(), Math.max(0, Math.min(100, Math.round(item.v || 0))));
+  }
+
+  const features = FEATURE_ORDER.map((name) => ({
+    name,
+    v: featureLookup.get(name.toLowerCase()) ?? 0,
+  }));
+  const hasFeatureActivity = features.some((item) => item.v > 0);
 
   return (
     <div className="space-y-6 pb-12">
@@ -151,7 +252,7 @@ export function DashboardPage({
             MRR
           </p>
           <p className="mt-3 text-2xl font-bold tracking-tight text-white font-['Outfit']">
-            ${mrr >= 1000 ? `${(mrr / 1000).toFixed(1)}k` : mrr.toLocaleString()}
+            ₹{mrr.toLocaleString("en-IN")}
           </p>
           <div className="mt-2.5 flex items-center text-xs font-normal text-slate-500">
             <span>monthly recurring</span>
@@ -212,7 +313,7 @@ export function DashboardPage({
             </div>
           ) : (
             <div className="h-[280px] w-full pt-3">
-              <ResponsiveContainer width="100%" height="100%">
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                 <AreaChart
                   key={range}
                   data={chartData}
@@ -286,49 +387,50 @@ export function DashboardPage({
             <h3 className="text-sm font-semibold tracking-wide text-white">
               Feature usage · % of DAU
             </h3>
-            {features.length === 0 ? (
-              <p className="mt-8 text-xs text-slate-500">
-                Feature usage telemetry will populate as users interact with Chat, Voice, and Journal.
-              </p>
-            ) : (
-              <div className="mt-6 space-y-4">
-                {features.map((item) => (
-                  <div key={item.name}>
-                    <div className="flex justify-between text-xs font-medium text-slate-300">
-                      <span>{item.name}</span>
-                      <span className="text-slate-400 font-mono">{item.v}%</span>
-                    </div>
-                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#18203E]">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-[#6366F1] to-[#818CF8]"
-                        style={{ width: `${item.v}%` }}
-                      />
-                    </div>
+            <div className="mt-6 space-y-4">
+              {features.map((item) => (
+                <div key={item.name}>
+                  <div className="flex justify-between text-xs font-medium text-slate-200">
+                    <span>{item.name}</span>
+                    <span className="font-mono text-slate-400">{item.v}%</span>
                   </div>
-                ))}
-              </div>
+                  <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-[#18203E]">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-[#6366F1] via-[#8B7CFF] to-[#A78BFA] transition-all duration-300"
+                      style={{ width: `${item.v}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+            {!hasFeatureActivity && (
+              <p className="mt-4 text-[11px] text-slate-500">
+                Waiting for Chat, Journal, Voice, Insights, or Meditate activity events.
+              </p>
             )}
           </div>
 
-          <div className="mt-6 grid grid-cols-3 border-t border-white/[0.06] pt-4 text-center">
+          <div className="mt-6 grid grid-cols-3 gap-2 border-t border-white/[0.06] pt-4">
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                 Google
               </p>
-              <p className="mt-1 text-base font-bold text-white font-['Outfit']">{googlePct}%</p>
+              <p className="mt-1 text-lg font-bold text-white font-['Outfit']">{googlePct}%</p>
             </div>
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                 Apple
               </p>
-              <p className="mt-1 text-base font-bold text-white font-['Outfit']">{applePct}%</p>
+              <p className="mt-1 text-lg font-bold text-white font-['Outfit']">{applePct}%</p>
             </div>
             <div>
-              <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                 Avg Session
               </p>
-              <p className="mt-1 text-base font-bold text-white font-['Outfit']">
-                {stats?.avgSessionMinutes ? `${stats.avgSessionMinutes}m` : "—"}
+              <p className="mt-1 text-lg font-bold text-white font-['Outfit']">
+                {stats?.avgSessionMinutes && stats.avgSessionMinutes > 0
+                  ? `${stats.avgSessionMinutes}m`
+                  : "—"}
               </p>
             </div>
           </div>
@@ -341,8 +443,8 @@ export function DashboardPage({
           <h3 className="text-sm font-semibold tracking-wide text-white">
             Latest mood check-in · all users
           </h3>
-          <div className="h-[250px] w-full pt-4">
-            <ResponsiveContainer width="100%" height="100%">
+          <div className="relative h-[250px] w-full pt-4">
+            <ResponsiveContainer width="100%" height="100%" minWidth={0}>
               <BarChart
                 data={moodDistribution}
                 margin={{ top: 10, right: 10, left: -25, bottom: 0 }}
@@ -361,6 +463,7 @@ export function DashboardPage({
                   tickLine={false}
                   axisLine={false}
                   allowDecimals={false}
+                  domain={hasMoodData ? [0, "auto"] : [0, 4]}
                 />
                 <Tooltip
                   cursor={{ fill: "rgba(255,255,255,0.03)" }}
@@ -372,13 +475,18 @@ export function DashboardPage({
                     fontSize: "12px",
                   }}
                 />
-                <Bar dataKey="count" radius={[6, 6, 0, 0]}>
+                <Bar dataKey="count" name="Users" radius={[6, 6, 0, 0]} maxBarSize={56}>
                   {moodDistribution.map((entry, index) => (
                     <Cell key={`cell-${index}`} fill={entry.color} />
                   ))}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
+            {!hasMoodData && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center pb-6 text-xs text-slate-500">
+                No mood check-ins recorded yet.
+              </div>
+            )}
           </div>
         </div>
 

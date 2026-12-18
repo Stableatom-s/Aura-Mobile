@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { ArrowUp, ArrowDown } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -8,6 +9,8 @@ import {
   Tooltip,
 } from "recharts";
 import type { User } from "../data";
+
+const PREMIUM_PRICE_INR = 299;
 
 export interface SubscriptionTransaction {
   id: string;
@@ -39,31 +42,132 @@ interface BillingPageProps {
   onOpenUser?: (userId: string) => void;
 }
 
+type ExtendedUser = User & {
+  createdAt?: string;
+  lastActiveAt?: string;
+  updatedAt?: string;
+};
+
+function isPremiumPlan(plan?: string): boolean {
+  const normalized = String(plan || "").toLowerCase();
+  return normalized === "premium" || normalized === "pro";
+}
+
+function getUserSignupMs(user: ExtendedUser): number {
+  if (user.createdAt) {
+    const parsed = new Date(user.createdAt).getTime();
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  if (typeof user.joinedDays === "number" && Number.isFinite(user.joinedDays)) {
+    return Date.now() - Math.max(0, user.joinedDays) * 86400000;
+  }
+  return Date.now();
+}
+
+function formatRelativeDays(timestampMs: number): string {
+  const days = Math.max(0, Math.floor((Date.now() - timestampMs) / 86400000));
+  if (days === 0) return "Today";
+  if (days === 1) return "1d ago";
+  if (days < 30) return `${days}d ago`;
+  const months = Math.floor(days / 30);
+  return `${months}mo ago`;
+}
+
+function formatSubscriptionPrice(item: SubscriptionTransaction): string {
+  const raw = String(item.price || "").trim();
+  if (isPremiumPlan(item.plan)) {
+    if (raw.includes("₹") || /\binr\b|\brs\.?/i.test(raw)) return raw;
+    return `₹${PREMIUM_PRICE_INR}/mo`;
+  }
+  return raw || "—";
+}
+
 export function BillingPage({
   users = [],
   billing,
   onOpenUser,
 }: BillingPageProps) {
-  const formatYAxis = (val: number) => `$${Math.round(val / 1000)}k`;
+  const formatYAxis = (val: number) =>
+    val >= 1000
+      ? `₹${(val / 1000).toFixed(val % 1000 === 0 ? 0 : 1)}k`
+      : `₹${val}`;
 
   // Compute plan distribution dynamically from live users array
   const totalUsers = users.length;
   const freeCount = users.filter((u) => !u.plan || u.plan.toLowerCase() === "free").length;
   const plusCount = users.filter((u) => u.plan?.toLowerCase() === "plus").length;
-  const premiumCount = users.filter((u) => u.plan?.toLowerCase() === "premium" || u.plan?.toLowerCase() === "pro").length;
+  const premiumCount = users.filter((u) => isPremiumPlan(u.plan)).length;
 
   const pct = (count: number) => (totalUsers > 0 ? Math.round((count / totalUsers) * 100) : 0);
   const freePct = pct(freeCount);
   const plusPct = pct(plusCount);
   const premiumPct = pct(premiumCount);
 
-  const mrr = billing?.mrr ?? 0;
-  const payingUsers = billing?.payingUsers ?? plusCount + premiumCount;
+  // Use ₹299/mo per Premium/Pro user so figures match the mobile subscription screen
+  const payingUsers = plusCount + premiumCount;
+  const mrr = premiumCount * PREMIUM_PRICE_INR;
   const payingBasePct = totalUsers > 0 ? ((payingUsers / totalUsers) * 100).toFixed(1) : "0.0";
-  const arpu = billing?.arpu ?? (payingUsers > 0 ? mrr / payingUsers : 0);
+  const arpu = payingUsers > 0 ? mrr / payingUsers : 0;
   const churnPct = billing?.churnPct ?? 0;
-  const mrrSeries = billing?.mrrSeries ?? [];
-  const recentSubs = billing?.recentSubscriptions ?? [];
+
+  // Derive 6-month MRR chart & subscription list from current Premium users when server arrays are empty
+  const { fallbackMrrSeries, fallbackSubs } = useMemo(() => {
+    const premiumUsers = (users as ExtendedUser[])
+      .filter((u) => isPremiumPlan(u.plan))
+      .map((u) => ({ user: u, signupMs: getUserSignupMs(u) }))
+      .sort((a, b) => b.signupMs - a.signupMs);
+
+    if (premiumUsers.length === 0) {
+      return {
+        fallbackMrrSeries: [] as Array<{ m: string; v: number }>,
+        fallbackSubs: [] as SubscriptionTransaction[],
+      };
+    }
+
+    const now = new Date();
+    const series: Array<{ m: string; v: number }> = [];
+    for (let i = 5; i >= 0; i--) {
+      const monthStart = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const monthEnd = new Date(
+        now.getFullYear(),
+        now.getMonth() - i + 1,
+        0,
+        23,
+        59,
+        59,
+        999
+      ).getTime();
+
+      const activeInMonth = premiumUsers.filter((entry) => entry.signupMs <= monthEnd).length;
+      series.push({
+        m: monthStart.toLocaleString("en-US", { month: "short" }),
+        v: activeInMonth * PREMIUM_PRICE_INR,
+      });
+    }
+
+    const subs: SubscriptionTransaction[] = premiumUsers.map(({ user, signupMs }) => ({
+      id: `sub-${user.id}`,
+      userId: user.id,
+      name: user.name || user.email || "Aura Member",
+      plan: "Premium",
+      price: `₹${PREMIUM_PRICE_INR}/mo`,
+      type: "Active subscription",
+      time: formatRelativeDays(signupMs),
+      hue: user.hue,
+    }));
+
+    return { fallbackMrrSeries: series, fallbackSubs: subs };
+  }, [users]);
+
+  const serverSeries = billing?.mrrSeries ?? [];
+  const hasServerSeries = serverSeries.some((item) => (item?.v ?? 0) > 0);
+  const mrrSeries = hasServerSeries ? serverSeries : fallbackMrrSeries;
+  const isEstimatedSeries = !hasServerSeries && fallbackMrrSeries.length > 0;
+
+  const serverSubs = billing?.recentSubscriptions ?? [];
+  const hasServerSubs = serverSubs.length > 0;
+  const recentSubs = hasServerSubs ? serverSubs : fallbackSubs;
+  const isDerivedSubs = !hasServerSubs && fallbackSubs.length > 0;
 
   return (
     <div className="space-y-6 pb-12">
@@ -73,7 +177,7 @@ export function BillingPage({
         <div className="rounded-2xl border border-white/[0.08] bg-[#0E1326] p-5 shadow-lg shadow-black/30">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">MRR</p>
           <p className="mt-3 text-2xl font-bold tracking-tight text-white font-['Outfit']">
-            ${mrr.toLocaleString()}
+            ₹{mrr.toLocaleString("en-IN")}
           </p>
           <div className="mt-2.5 flex items-center gap-1.5 text-xs font-medium text-emerald-400">
             {billing?.mrrDeltaPct !== undefined ? (
@@ -93,7 +197,7 @@ export function BillingPage({
         <div className="rounded-2xl border border-white/[0.08] bg-[#0E1326] p-5 shadow-lg shadow-black/30">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Paying Users</p>
           <p className="mt-3 text-2xl font-bold tracking-tight text-white font-['Outfit']">
-            {payingUsers.toLocaleString()}
+            {payingUsers.toLocaleString("en-IN")}
           </p>
           <div className="mt-2.5 flex items-center gap-1.5 text-xs font-medium text-emerald-400">
             {billing?.payingUsersDeltaPct !== undefined && (
@@ -109,7 +213,7 @@ export function BillingPage({
         <div className="rounded-2xl border border-white/[0.08] bg-[#0E1326] p-5 shadow-lg shadow-black/30">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">ARPU</p>
           <p className="mt-3 text-2xl font-bold tracking-tight text-white font-['Outfit']">
-            ${arpu.toFixed(2)}
+            ₹{arpu.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </p>
           <div className="mt-2.5 flex items-center gap-1.5 text-xs font-medium text-emerald-400">
             {billing?.arpuDeltaPct !== undefined && (
@@ -142,17 +246,24 @@ export function BillingPage({
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1.85fr_1.15fr]">
         {/* Left: Monthly Recurring Revenue */}
         <div className="rounded-2xl border border-white/[0.08] bg-[#0E1326] p-6 shadow-xl">
-          <h3 className="text-sm font-semibold tracking-wide text-white pb-2">
-            Monthly recurring revenue
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+            <h3 className="text-sm font-semibold tracking-wide text-white">
+              Monthly recurring revenue
+            </h3>
+            {isEstimatedSeries && (
+              <span className="text-[11px] text-slate-500">
+                Estimated from active Premium sign-ups
+              </span>
+            )}
+          </div>
           {mrrSeries.length === 0 ? (
             <div className="flex h-[280px] items-center justify-center text-xs text-slate-500">
               No historical MRR data recorded yet.
             </div>
           ) : (
             <div className="h-[280px] w-full pt-3">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={mrrSeries} margin={{ top: 10, right: 10, left: -15, bottom: 0 }}>
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <BarChart data={mrrSeries} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
                   <XAxis
                     dataKey="m"
                     stroke="#64748B"
@@ -166,11 +277,13 @@ export function BillingPage({
                     fontSize={11}
                     tickLine={false}
                     axisLine={false}
+                    allowDecimals={false}
+                    domain={[0, (dataMax: number) => Math.max(dataMax, PREMIUM_PRICE_INR)]}
                     tickFormatter={formatYAxis}
                   />
                   <Tooltip
                     cursor={{ fill: "rgba(255,255,255,0.03)" }}
-                    formatter={(val: number) => [`$${val.toLocaleString()}`, "MRR"]}
+                    formatter={(val) => [`₹${Number(val ?? 0).toLocaleString("en-IN")}`, "MRR"]}
                     contentStyle={{
                       backgroundColor: "#0B1021",
                       borderColor: "rgba(255,255,255,0.1)",
@@ -244,7 +357,14 @@ export function BillingPage({
 
       {/* Bottom Table: Recent subscriptions */}
       <div className="rounded-2xl border border-white/[0.08] bg-[#0E1326] p-6 shadow-xl">
-        <h3 className="text-sm font-semibold tracking-wide text-white pb-3">Recent subscriptions</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
+          <h3 className="text-sm font-semibold tracking-wide text-white">Recent subscriptions</h3>
+          {isDerivedSubs && (
+            <span className="text-[11px] text-slate-500">
+              Showing active Premium accounts
+            </span>
+          )}
+        </div>
         {recentSubs.length === 0 ? (
           <div className="py-8 text-center text-xs text-slate-500">
             No subscription events recorded yet.
@@ -286,7 +406,7 @@ export function BillingPage({
                   <div className="w-24">
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                        item.plan === "Premium"
+                        isPremiumPlan(item.plan)
                           ? "bg-[#6B21A8]/30 text-[#D8B4FE] ring-1 ring-[#9333EA]/40"
                           : "bg-[#1E1B4B]/60 text-[#A5B4FC] ring-1 ring-[#6366F1]/40"
                       }`}
@@ -295,7 +415,9 @@ export function BillingPage({
                     </span>
                   </div>
 
-                  <div className="w-28 text-xs font-mono text-slate-300">{item.price}</div>
+                  <div className="w-28 text-xs font-mono text-slate-300">
+                    {formatSubscriptionPrice(item)}
+                  </div>
                   <div className="flex-1 text-xs text-slate-400">{item.type}</div>
                   <div className="text-right text-xs font-mono text-slate-400">{item.time}</div>
                 </div>
